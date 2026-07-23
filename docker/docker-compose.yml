@@ -1,0 +1,111 @@
+name: infra-postgres  # explicit project name pins volume/network names regardless of checkout directory
+
+# NOTE: no service in this file may declare a host bind mount.
+#   The infra-runner deployer updates `postgres` and `postgres-backup` by running
+#   `docker compose --project-directory <dir> up -d --no-deps <service>` from INSIDE its own
+#   container, so a relative bind path would resolve against the deployer's filesystem rather
+#   than the host. Configuration therefore arrives baked into the image or through .env, and all
+#   state lives in named volumes. This is why postgresql.conf is COPYed into the postgres image
+#   and why postgres-init is a built image rather than a bind-mounted script.
+
+services:
+  # One-shot. AppRole-authenticates to Vault, writes the superuser password into the shared
+  # `postgres-secrets` volume, exits 0. Brought up by `make up` / bootstrap.sh and never touched
+  # by the deployer (which passes --no-deps). Sits on vault-net only: it talks to Vault and to a
+  # volume, never to Postgres.
+  postgres-init:
+    image: ghcr.io/uye-ltd/postgres-init:${POSTGRES_INIT_TAG:-latest}
+    build:
+      context: ./postgres-init  # local bootstrap only; the server pulls the signed GHCR image
+    container_name: postgres-init
+    restart: "no"
+    user: "0"  # the named volume is root-owned on creation; the entrypoint chowns the secret to uid 999
+    environment:
+      VAULT_ADDR: ${VAULT_ADDR:-http://vault:8200}
+      VAULT_ROLE_ID: ${VAULT_ROLE_ID:-}
+      VAULT_SECRET_ID: ${VAULT_SECRET_ID:-}
+      VAULT_SECRET_PATH: ${VAULT_SECRET_PATH:-secret/postgres/superuser}
+      FORCE_REFRESH: ${FORCE_REFRESH:-0}
+    volumes:
+      - postgres-secrets:/run/secrets
+    networks:
+      - vault-net
+
+  postgres:
+    # Our own wrapper image (FROM pgvector/pgvector:pg18, postgresql.conf baked in) — built and
+    # cosign-signed in CI so the deployer can verify it. The major version is pinned in the
+    # Dockerfile, so a deployer-triggered recreate is always a same-major restart and the data
+    # volume survives untouched.
+    image: ghcr.io/uye-ltd/postgres:${POSTGRES_TAG:-latest}
+    build:
+      context: ./postgres  # local bootstrap only; the server pulls the signed GHCR image
+    container_name: postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-postgres}
+      # Read once, by initdb, on the first boot of a fresh volume. A stale file after a deploy is
+      # therefore harmless — the password lives in the cluster from then on.
+      POSTGRES_PASSWORD_FILE: /run/secrets/superuser_password
+      # postgres:18 moved the image default to /var/lib/postgresql/18/docker. Pin it explicitly so
+      # a future base-image bump cannot silently relocate the data directory out of the volume.
+      PGDATA: /var/lib/postgresql/data/pgdata
+    command: ["-c", "config_file=/etc/postgresql/postgresql.conf"]
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"  # localhost only; apps reach it over postgres-net
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - postgres-secrets:/run/secrets:ro
+    depends_on:
+      postgres-init:
+        condition: service_completed_successfully
+    healthcheck:
+      # -h 127.0.0.1 forces a TCP check: without it pg_isready probes the unix socket, which is
+      # up before the server accepts network connections.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER:-postgres} -d $${POSTGRES_DB:-postgres}"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+    networks:
+      - postgres-net
+
+  postgres-backup:
+    image: ghcr.io/uye-ltd/pg-backup:${PG_BACKUP_TAG:-latest}
+    build:
+      context: ./pg-backup  # local bootstrap only; the server pulls the signed GHCR image
+    container_name: postgres-backup
+    restart: unless-stopped
+    environment:
+      PGHOST: postgres
+      PGUSER: ${POSTGRES_USER:-postgres}
+      BACKUP_CRON: ${BACKUP_CRON:-0 3 * * *}
+      RETENTION_DAYS: ${RETENTION_DAYS:-14}
+      BACKUP_ON_START: ${BACKUP_ON_START:-0}
+    volumes:
+      - postgres-backups:/backups
+      - postgres-secrets:/run/secrets:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - postgres-net
+
+volumes:
+  postgres-data:
+  postgres-backups:
+  # Holds the superuser password written by postgres-init. A named volume rather than a bind
+  # mount or a compose secret, because the deployer cannot resolve host paths (see note above).
+  postgres-secrets:
+
+networks:
+  # The integration seam: application stacks join this as `external: true` and connect to
+  # host `postgres`. Mirrors how infra-vault exposes vault-net.
+  postgres-net:
+    name: ${POSTGRES_NET:-postgres-net}
+    driver: bridge
+
+  # Created by infra-vault. Only postgres-init attaches to it.
+  vault-net:
+    name: ${VAULT_NET:-vault-net}
+    external: true

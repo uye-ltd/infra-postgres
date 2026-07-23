@@ -1,0 +1,126 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - 'docker/**'
+      - 'postgres/**'
+      - '.github/workflows/**'
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    # pgvector rather than plain postgres:18 — postgres/roles/*.sql does CREATE EXTENSION vector,
+    # so a stock image would fail here for reasons that have nothing to do with the SQL.
+    services:
+      postgres:
+        image: pgvector/pgvector:pg18
+        env:
+          POSTGRES_PASSWORD: ci-password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+
+      - name: Validate Compose file
+        # `config` fully parses/interpolates the compose file and errors on anything invalid.
+        # It must succeed with no .env present, which is why every variable has a default.
+        run: docker compose -f docker/docker-compose.yml config >/dev/null
+
+      - name: Apply every role file against a real cluster
+        # Not a lint: this actually executes the SQL, which is the only way to catch the \gexec
+        # and "CREATE DATABASE cannot run inside a transaction" traps. Runs twice, because the
+        # deployer re-applies these on every poll cycle — the second pass proves idempotence.
+        env:
+          PGHOST: localhost
+          PGUSER: postgres
+          PGPASSWORD: ci-password
+          APP_PASSWORD: ci-app-password
+        run: |
+          for pass in 1 2; do
+            echo "::group::pass ${pass}"
+            for f in postgres/roles/*.sql; do
+              echo "Applying $f"
+              psql -v ON_ERROR_STOP=1 -d postgres -f "$f"
+            done
+            echo "::endgroup::"
+          done
+          echo "All role files applied twice — idempotent"
+
+      - name: Check scripts with shellcheck
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
+          shellcheck scripts/*.sh docker/*/entrypoint.sh docker/pg-backup/backup.sh
+
+  build:
+    name: Build, push, and sign ${{ matrix.image }}
+    needs: validate
+    if: github.event_name == 'push'
+    runs-on: [self-hosted, linux, x64]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write   # required for cosign OIDC keyless signing
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: postgres
+            context: docker/postgres
+          - image: postgres-init
+            context: docker/postgres-init
+          - image: pg-backup
+            context: docker/pg-backup
+
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+
+      - name: Log in to GHCR
+        uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121  # v4.1.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure Buildah storage
+        run: |
+          # containers/storage requires runRoot when graphRoot is explicitly set.
+          # The runner image bakes graphRoot=/kaniko but omits runRoot, which
+          # causes "runroot must be set" at library init before CLI flags apply.
+          printf '[storage]\n  driver = "overlay"\n  graphRoot = "/kaniko"\n  runRoot = "/tmp/buildah-run"\n\n[storage.options]\n\n  [storage.options.overlay]\n    mount_program = "/usr/bin/fuse-overlayfs"\n' \
+            > /etc/containers/storage.conf
+
+      - name: Build and push with Buildah
+        id: build
+        run: |
+          IMAGE=ghcr.io/uye-ltd/${{ matrix.image }}
+          buildah build \
+            --file ${{ matrix.context }}/Dockerfile \
+            --tag "${IMAGE}:latest" \
+            --tag "${IMAGE}:${{ github.sha }}" \
+            --isolation=chroot \
+            ${{ matrix.context }}
+          buildah push --digestfile /tmp/digest.txt "${IMAGE}:latest"
+          buildah push "${IMAGE}:${{ github.sha }}"
+          echo "digest=$(cat /tmp/digest.txt)" >> "$GITHUB_OUTPUT"
+
+      - name: Sign image
+        # Signed by digest, not tag: a tag can be moved, a digest cannot. The deployer verifies
+        # against this workflow's OIDC identity, so POSTGRES_CERT_IDENTITY ends in ci.yml.
+        run: |
+          cosign sign --yes \
+            --registry-username "${{ github.actor }}" \
+            --registry-password "${{ secrets.GITHUB_TOKEN }}" \
+            "ghcr.io/uye-ltd/${{ matrix.image }}@${{ steps.build.outputs.digest }}"

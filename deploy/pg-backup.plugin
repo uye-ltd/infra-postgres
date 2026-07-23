@@ -1,0 +1,12 @@
+# Plugin descriptor for infra-runner's generic deployer — the backup sidecar.
+# A separate file from postgres.plugin because a descriptor maps 1:1 to an image and a service.
+# See infra-runner/deployer/PLUGINS.md.
+
+PLUGIN_NAME=pg-backup
+PLUGIN_IMAGE=ghcr.io/${GITHUB_ORG}/pg-backup:latest
+PLUGIN_CERT_IDENTITY=${POSTGRES_CERT_IDENTITY}
+PLUGIN_COMPOSE_PROJECT=infra-postgres
+PLUGIN_COMPOSE_DIR=/workspace-postgres/docker
+PLUGIN_COMPOSE_SERVICE=postgres-backup
+
+# No post-deploy hook: role sync is attached to postgres.plugin and would be redundant here.

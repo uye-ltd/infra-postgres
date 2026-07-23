@@ -1,0 +1,27 @@
+# Plugin descriptor for infra-runner's generic deployer.
+# Sourced as shell — variables expand from the deployer's environment at load time.
+# See infra-runner/deployer/PLUGINS.md for the full format reference.
+#
+# One descriptor drives exactly one image and one service, so postgres-backup gets its own
+# descriptor alongside this one (pg-backup.plugin).
+
+PLUGIN_NAME=postgres
+PLUGIN_IMAGE=ghcr.io/${GITHUB_ORG}/postgres:latest
+PLUGIN_CERT_IDENTITY=${POSTGRES_CERT_IDENTITY}
+PLUGIN_COMPOSE_PROJECT=infra-postgres
+# Points at the docker/ subdir, which holds docker-compose.yml AND (on the server) .env.
+# The deployer runs `docker compose --project-directory <this> up` with no -f/--env-file,
+# so Compose must discover the compose file here and load docker/.env.
+PLUGIN_COMPOSE_DIR=/workspace-postgres/docker
+# Only `postgres` is updated (`up -d --no-deps postgres`). postgres-init stays exited, the
+# volumes and postgres-net are left alone.
+PLUGIN_COMPOSE_SERVICE=postgres
+
+# Sync roles/databases every cycle, so a commit touching only postgres/roles/*.sql deploys
+# without an image rebuild. Non-blocking: Postgres may be mid-restart when the hook fires, and a
+# transient failure should log a warning rather than mark the whole deployer unhealthy.
+# The path is relative to PLUGIN_COMPOSE_DIR (=/workspace-postgres/docker), so ../ reaches the
+# repo-root scripts/ dir where apply-roles.sh actually lives.
+PLUGIN_POST_DEPLOY_0_SCRIPT=../scripts/apply-roles.sh
+PLUGIN_POST_DEPLOY_0_RUN=always
+PLUGIN_POST_DEPLOY_0_BLOCKING=false

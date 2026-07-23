@@ -1,0 +1,23 @@
+# Overlay for infra-runner's deployer service.
+#
+# Mounts the infra-postgres workspace and both plugin descriptors into the deployer container so:
+#   - run_plugins() can find and process the postgres and pg-backup descriptors
+#   - docker compose can update those services in-place
+#   - the apply-roles.sh post-deploy hook is reachable at /workspace-postgres/scripts/
+#
+# Activate by APPENDING to infra-runner's existing .env COMPOSE_FILE value — do not replace it,
+# or the vault and portainer overlays are silently unregistered:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml:../infra-vault/docker-compose.infra-runner.yml:../infra-portainer/deploy/docker-compose.infra-runner.yml:../infra-postgres/deploy/docker-compose.infra-runner.yml
+#
+# Prerequisites (also in infra-runner's .env):
+#   POSTGRES_COMPOSE_DIR=/home/ghrunner/infra-postgres
+#   POSTGRES_CERT_IDENTITY=https://github.com/uye-ltd/infra-postgres/.github/workflows/ci.yml@refs/heads/main
+#   POSTGRES_NET=postgres-net
+# VAULT_TOKEN, VAULT_ADDR and VAULT_NET are already present from the infra-vault registration;
+# apply-roles.sh reads all of them out of the deployer's environment.
+services:
+  deployer:
+    volumes:
+      - ${POSTGRES_COMPOSE_DIR}:/workspace-postgres:ro
+      - ${POSTGRES_COMPOSE_DIR}/deploy/postgres.plugin:/plugins/postgres.plugin:ro
+      - ${POSTGRES_COMPOSE_DIR}/deploy/pg-backup.plugin:/plugins/pg-backup.plugin:ro

@@ -1,0 +1,9 @@
+# Local environment — holds the Vault AppRole credentials on the server.
+.env
+docker/.env
+
+# Stray dumps, should anyone pull one out of the backups volume.
+*.sql.gz
+
+# JetBrains
+.idea/
