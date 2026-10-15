@@ -5,10 +5,24 @@
 # `docker run ... pg-backup env -i /bin/sh /backup.sh` for a one-off run (that is how CI tests
 # the scheduled path, with crond's empty environment).
 set -eu
+umask 077
 
 BACKUP_CRON="${BACKUP_CRON:-0 3 * * *}"
 RETENTION_DAYS="${RETENTION_DAYS:-14}"
 BACKUP_ON_START="${BACKUP_ON_START:-0}"
+
+case "$RETENTION_DAYS" in ''|*[!0-9]*) echo 'RETENTION_DAYS must be an integer' >&2; exit 1;; esac
+[ "$RETENTION_DAYS" -ge 1 ] && [ "$RETENTION_DAYS" -le 3650 ] || {
+  echo 'RETENTION_DAYS must be between 1 and 3650' >&2; exit 1;
+}
+case "$BACKUP_ON_START" in 0|1) ;; *) echo 'BACKUP_ON_START must be 0 or 1' >&2; exit 1;; esac
+echo "$BACKUP_CRON" | grep -Eq '^([0-9*/,-]+[[:space:]]+){4}[0-9*/,-]+$' || {
+  echo 'BACKUP_CRON must be a five-field cron expression' >&2; exit 1;
+}
+for value in "${PGHOST:-postgres}" "${PGPORT:-5432}" "${PGUSER:-postgres}" \
+             "${PASSWORD_FILE:-/run/secrets/superuser_password}" "${BACKUP_DIR:-/backups}" "$PATH"; do
+  case "$value" in *[!A-Za-z0-9_./:-]*) echo 'invalid backup environment value' >&2; exit 1;; esac
+done
 
 log() { echo "[pg-backup] $*"; }
 
@@ -46,7 +60,7 @@ log "retention: ${RETENTION_DAYS} days"
 
 if [ "$BACKUP_ON_START" = "1" ]; then
   log "BACKUP_ON_START=1 — taking an immediate backup"
-  /backup.sh || log "WARNING: startup backup failed; the schedule is unaffected"
+  /backup.sh || { log 'ERROR: startup backup failed'; exit 1; }
 fi
 
 # -f foreground, -d 8 log level 8 to stderr.

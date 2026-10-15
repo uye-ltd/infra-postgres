@@ -57,6 +57,15 @@ allowed "app inserts (needs the sequence grant too)" \
   ci_alpha_app ci_alpha "INSERT INTO items (name, embedding) VALUES ('isolation', '[1,2,3]')"
 allowed "app selects" \
   ci_alpha_app ci_alpha "SELECT count(*) FROM items"
+allowed "owner revokes one table grant" \
+  ci_alpha_owner ci_alpha "REVOKE SELECT ON items FROM ci_alpha_app"
+PGUSER=postgres PGPASSWORD="${PGPASSWORD:-}" psql -X -q -v ON_ERROR_STOP=1 -d postgres \
+  -v db=ci_alpha -v extensions=vector -v connection_limit=20 \
+  -f "$(cd "$(dirname "$0")/.." && pwd)/postgres/tenant.sql"
+denied "reapplying template preserves per-table revoke" \
+  ci_alpha_app ci_alpha "SELECT count(*) FROM items"
+allowed "owner restores table grant for later checks" \
+  ci_alpha_owner ci_alpha "GRANT SELECT ON items TO ci_alpha_app"
 allowed "app updates and deletes" \
   ci_alpha_app ci_alpha "UPDATE items SET name = name WHERE false; DELETE FROM items WHERE false"
 

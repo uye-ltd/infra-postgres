@@ -49,7 +49,7 @@ SELECT format('CREATE ROLE %I LOGIN', :'owner')
 SELECT format('CREATE ROLE %I LOGIN', :'app')
  WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'app')\gexec
 
--- Unconditional, so rotating a secret in Vault propagates on the next cycle. The attribute list
+-- Unconditional, so rotating a password in docker/.env propagates on the next cycle. The attribute list
 -- also pins the roles down should anyone have widened them by hand.
 ALTER ROLE :"owner" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS
   PASSWORD :'owner_password';

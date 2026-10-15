@@ -4,12 +4,13 @@ on:
   push:
     branches: [main]
   pull_request:
-    paths:
-      - 'docker/**'
-      - 'postgres/**'
-      - 'scripts/**'
-      - 'tests/**'
-      - '.github/workflows/**'
+
+# A slower old build must not move :latest back after a newer main commit.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && 'publish' || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
 
 jobs:
   validate:
@@ -48,6 +49,9 @@ jobs:
         # It must succeed with no .env present, which is why every variable has a default.
         run: docker compose -f docker/docker-compose.yml config >/dev/null
 
+      - name: Validate secrets and descriptors
+        run: tests/config.sh
+
       - name: Apply every tenant twice against a real cluster
         # Not a lint: this actually executes postgres/tenant.sql, which is the only way to catch the
         # \gexec and "CREATE DATABASE cannot run inside a transaction" traps. Runs twice, because the
@@ -69,9 +73,17 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
           shellcheck -x scripts/*.sh scripts/lib/*.sh tests/*.sh docker/*/entrypoint.sh docker/pg-backup/*.sh
 
+  compose-secret:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+      - run: tests/compose-secret.sh
+
   build:
     name: Build, push, and sign ${{ matrix.image }}
-    needs: validate
+    needs: [validate, compose-secret]
     if: github.event_name == 'push'
     runs-on: [self-hosted, linux, x64]
     permissions:
@@ -85,8 +97,6 @@ jobs:
         include:
           - image: postgres
             context: docker/postgres
-          - image: postgres-init
-            context: docker/postgres-init
           - image: pg-backup
             context: docker/pg-backup
 
@@ -108,18 +118,16 @@ jobs:
           printf '[storage]\n  driver = "overlay"\n  graphRoot = "/kaniko"\n  runRoot = "/tmp/buildah-run"\n\n[storage.options]\n\n  [storage.options.overlay]\n    mount_program = "/usr/bin/fuse-overlayfs"\n' \
             > /etc/containers/storage.conf
 
-      - name: Build and push with Buildah
+      - name: Build and push immutable candidate with Buildah
         id: build
         run: |
           IMAGE=ghcr.io/uye-ltd/${{ matrix.image }}
           buildah build \
             --file ${{ matrix.context }}/Dockerfile \
-            --tag "${IMAGE}:latest" \
             --tag "${IMAGE}:${{ github.sha }}" \
             --isolation=chroot \
             ${{ matrix.context }}
-          buildah push --digestfile /tmp/digest.txt "${IMAGE}:latest"
-          buildah push "${IMAGE}:${{ github.sha }}"
+          buildah push --digestfile /tmp/digest.txt "${IMAGE}:${{ github.sha }}"
           echo "digest=$(cat /tmp/digest.txt)" >> "$GITHUB_OUTPUT"
 
       - name: Sign image
@@ -127,6 +135,26 @@ jobs:
         # against this workflow's OIDC identity, so POSTGRES_CERT_IDENTITY ends in ci.yml.
         run: |
           cosign sign --yes \
-            --registry-username "${{ github.actor }}" \
-            --registry-password "${{ secrets.GITHUB_TOKEN }}" \
             "ghcr.io/uye-ltd/${{ matrix.image }}@${{ steps.build.outputs.digest }}"
+
+  promote:
+    name: Promote signed digests
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@cad07c2e89fa2edd6e2d7bab4c1aa38e53f76003  # v4.1.1
+        with:
+          cosign-release: 'v2.2.4'
+      - uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121  # v4.1.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - run: scripts/promote-images.sh

@@ -1,4 +1,4 @@
-.PHONY: up down build logs status psql tenants backup backups restore apply-tenants rotate-secrets new-tenant
+.PHONY: up down build logs status psql tenants backup backups restore apply-tenants rotate-superuser new-tenant seed-tenant
 
 COMPOSE = docker compose -f docker/docker-compose.yml
 POSTGRES_USER ?= postgres
@@ -21,15 +21,15 @@ status:
 	$(COMPOSE) ps
 
 psql:
-	docker exec -it postgres psql -U $(POSTGRES_USER) -d postgres
+	$(COMPOSE) exec postgres psql -U $(POSTGRES_USER) -d postgres
 
 # Take a dump right now, outside the cron schedule.
 backup:
-	docker exec postgres-backup /backup.sh
+	$(COMPOSE) exec -T postgres-backup /backup.sh
 
 # One backup run per directory: /backups/<timestamp>/{globals.sql.gz,<db>.dump}
 backups:
-	docker exec postgres-backup ls -lhR /backups
+	$(COMPOSE) exec -T postgres-backup ls -lhR /backups
 
 # Restore ONE tenant database; every other database is left alone.
 # Usage: make restore DB=billing [AT=20260709T030000Z]   (AT defaults to the latest run)
@@ -40,7 +40,7 @@ restore:
 
 # Tenant databases with owner, connection limit, live connections and size.
 tenants:
-	@docker exec postgres psql -X -U $(POSTGRES_USER) -d postgres -c \
+	@$(COMPOSE) exec -T postgres psql -X -U $(POSTGRES_USER) -d postgres -c \
 	  "SELECT d.datname AS db, pg_get_userbyid(d.datdba) AS owner, d.datconnlimit AS conn_limit, \
 	          (SELECT count(*) FROM pg_stat_activity a WHERE a.datname = d.datname) AS conns, \
 	          pg_size_pretty(pg_database_size(d.datname)) AS size \
@@ -51,16 +51,14 @@ tenants:
 apply-tenants:
 	POSTGRES_COMPOSE_DIR=$(CURDIR) ./scripts/apply-tenants.sh
 
-# Usage: VAULT_TOKEN=<admin-token> make new-tenant APP=billing [EXTENSIONS="vector pg_trgm"]
+# Create a non-secret descriptor locally; seed server passwords before merging its PR.
 new-tenant:
-	@test -n "$(APP)" || { echo "Usage: VAULT_TOKEN=<admin-token> make new-tenant APP=<app-name> [EXTENSIONS=\"vector\"]"; exit 1; }
+	@test -n "$(APP)" || { echo "Usage: make new-tenant APP=<app-name> [EXTENSIONS=\"vector\"]"; exit 1; }
 	./scripts/new-tenant.sh "$(APP)" $(EXTENSIONS)
 
-# Re-read the superuser password from Vault into the secrets volume. Only affects a FRESH volume:
-# on an existing cluster the password already lives in the database, so an actual rotation is
-# `vault kv put secret/postgres/superuser ...` followed by ALTER ROLE, then this to resync the file.
-rotate-secrets:
-	FORCE_REFRESH=1 $(COMPOSE) run --rm postgres-init
-	@echo ""
-	@echo "Secrets volume refreshed. If the cluster already exists, also rotate the live password:"
-	@echo "  make psql   then:   ALTER ROLE $(POSTGRES_USER) WITH PASSWORD '<the new value>';"
+seed-tenant:
+	@test -n "$(APP)" || { echo "Usage: make seed-tenant APP=<app-name>"; exit 1; }
+	./scripts/seed-tenant.sh "$(APP)"
+
+rotate-superuser:
+	./scripts/rotate-superuser.sh

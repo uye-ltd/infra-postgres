@@ -26,7 +26,7 @@ cleanup() { docker volume rm -f "$volume" >/dev/null 2>&1 || true; rm -rf "$secr
 trap cleanup EXIT
 
 printf '%s' "$PGPASSWORD" > "${secrets}/superuser_password"
-chmod 0644 "${secrets}/superuser_password"
+chmod 0400 "${secrets}/superuser_password"
 
 sql() { PGOPTIONS="-c client_min_messages=warning" psql -X -q -At -v ON_ERROR_STOP=1 -d "$1" -c "$2"; }
 backup_container() {

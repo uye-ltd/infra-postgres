@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Run on the server before merging a tenant descriptor. Passwords stay in docker/.env.
+set -euo pipefail
+
+app="${1:-}"
+root="$(cd "$(dirname "$0")/.." && pwd)"
+# shellcheck source=scripts/lib/tenants.sh
+. "$root/scripts/lib/tenants.sh"
+tenant_validate_name "$app"
+env_file="${POSTGRES_ENV_FILE:-$root/docker/.env}"
+[ -f "$env_file" ] || { echo "missing $env_file; run bootstrap.sh first" >&2; exit 1; }
+
+umask 077
+tmp="$(mktemp "${env_file}.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+cat "$env_file" > "$tmp"
+for kind in owner app; do
+  key="$(tenant_secret_key "$app" "$kind")"
+  count="$(awk -v k="$key" 'index($0,k "=")==1 {n++} END {print n+0}' "$env_file")"
+  [ "$count" -le 1 ] || { echo "duplicate $key in $env_file" >&2; exit 1; }
+  if [ "$count" -eq 1 ]; then
+    value="$(sed -n "s/^${key}=//p" "$env_file")"
+    [[ "$value" =~ ^[0-9a-f]{64}$ ]] || { echo "invalid $key in $env_file" >&2; exit 1; }
+    echo "$key already exists; keeping it"
+  else
+    printf '%s=%s\n' "$key" "$(openssl rand -hex 32)" >> "$tmp"
+    echo "generated $key"
+  fi
+done
+chmod 0600 "$tmp"
+mv "$tmp" "$env_file"
+trap - EXIT
+echo "Use the values in $env_file to configure the tenant service securely."

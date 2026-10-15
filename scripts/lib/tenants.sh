@@ -11,11 +11,10 @@
 
 TENANT_DEFAULT_CONNECTION_LIMIT=20
 
-# tenant_vault_path <app> <owner|app> — where a tenant role's password lives (KV v2, field
-# `password`). Two paths rather than two fields so a service's runtime policy can be granted the
-# app password without the owner one.
-tenant_vault_path() {
-  echo "secret/postgres/tenants/$1/$2"
+# tenant_secret_key <app> <owner|app> — server docker/.env key for one role.
+tenant_secret_key() {
+  local app="${1//-/_}"
+  printf 'TENANT_%s_%s_PASSWORD\n' "${app^^}" "${2^^}"
 }
 
 # tenant_validate_name <app> — kebab-case, starting with a letter, short enough that
@@ -42,7 +41,7 @@ tenant_load() {
   TENANT_APP="$(basename "$conf" .conf)"
   tenant_validate_name "$TENANT_APP" || return 1
   # Postgres identifiers cannot contain hyphens without quoting, so SQL objects use snake_case
-  # while the file name and the Vault path keep the service's kebab-case name.
+  # while the file name keeps the service's kebab-case name.
   TENANT_DB="${TENANT_APP//-/_}"
   TENANT_EXTENSIONS=""
   TENANT_CONNECTION_LIMIT="$TENANT_DEFAULT_CONNECTION_LIMIT"

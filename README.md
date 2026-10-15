@@ -1,261 +1,115 @@
 # infra-postgres
 
-Postgres 18 + [pgvector](https://github.com/pgvector/pgvector) for the UYE server, deployed by
-[infra-runner](https://github.com/uye-ltd/infra-runner)'s GitOps deployer.
+Postgres 18 + pgvector for one shared cluster with a separate database per service. This repo
+owns database creation, roles, isolation, extensions, and local backups. Service schemas and
+migrations belong in their own repos; see [the tenant contract](docs/tenant-contract.md).
 
-One shared cluster, many tenants. Each service gets its own database here and owns everything
-inside it: schema, migrations, per-database settings, and its own deploy. This repo owns only the
-cluster and the tenants' boundaries: which databases exist, their roles and passwords, isolation,
-extensions, and backups. Service authors start with [docs/tenant-contract.md](docs/tenant-contract.md).
+## Release path
 
-Push to `main`. CI builds the images, signs them with cosign, and the deployer on the server
-verifies the signature and rolls them out within a minute. There is no deploy job, no SSH step,
-and no deploy credentials anywhere.
+CI validates the stack and tenant boundary on PRs. On `main`, a self-hosted infra-runner job builds
+`postgres` and `pg-backup` with Buildah, pushes immutable SHA tags, and cosign-signs their digests.
+After both signatures verify, a promotion job points `latest` at the signed digests. The server's
+infra-runner deployer polls GHCR, verifies the exact `ci.yml@refs/heads/main` identity, then
+updates one Compose service at a time. No CI job has server deploy credentials.
 
----
+The Postgres plugin waits for authenticated health after an image update and applies tenant
+descriptors every poll. A failure makes the deployer's `/health` return 503. Backup has its own
+plugin, processed after Postgres. A protected `main` with mandatory CI checks is required because
+the server also pulls SQL, descriptors, and hook scripts directly from the checkout.
 
-## How a change reaches production
+## Secrets
 
-```
-git push main
-   │
-   ├─ CI: validate      compose config; every tenant applied twice against a throwaway
-   │                    cluster (proves idempotence); tenant isolation checks;
-   │                    backup → single-tenant restore round-trip; shellcheck
-   │
-   └─ CI: build         buildah build → push to GHCR → cosign sign BY DIGEST
-      (self-hosted)     three images: postgres, postgres-init, pg-backup
-                                   │
-                                   ▼
-      infra-runner deployer, polling GHCR every 60s
-         1. new digest?
-         2. cosign verify against POSTGRES_CERT_IDENTITY  ─── fails ──▶ no deploy, /health = 503
-         3. docker compose up -d --no-deps <service>
-         4. post-deploy hook: scripts/apply-tenants.sh
+The server-only `docker/.env` has mode `0600` and is never committed. It contains a 64-character
+hex `POSTGRES_PASSWORD` plus two keys per tenant, for example:
+
+```dotenv
+POSTGRES_PASSWORD=<64 lowercase hex characters>
+TENANT_BILLING_OWNER_PASSWORD=<64 lowercase hex characters>
+TENANT_BILLING_APP_PASSWORD=<64 lowercase hex characters>
 ```
 
-Signature verification is the gate. An image that CI did not sign is never deployed.
+Docker Compose reads `POSTGRES_PASSWORD` from `.env` and supplies it as `/run/secrets/superuser_password`
+to Postgres and backup. The password does not appear in either container's environment. Standalone
+Compose secrets are files in containers, not encrypted Swarm secrets; the server and Docker API
+must be trusted. Tenant passwords are read by the provisioning hook and sent to a short-lived psql
+container through stdin, never through Docker command arguments or container configuration.
 
-### What takes effect when
+Changing `.env` alone does **not** rotate the live Postgres password. Use `make rotate-superuser`
+on the server; it updates the database, `.env`, both containers, and takes a new backup. To rotate
+a tenant role, replace its key in `.env`, let the hook apply it, and update the service's own secret.
 
-| You changed | Reaches the server via | Latency |
-|---|---|---|
-| `docker/postgres/Dockerfile`, `postgresql.conf` | image rebuild → signed → deployer recreates `postgres` | ~1 CI run + 60s |
-| `docker/pg-backup/*` | image rebuild → deployer recreates `postgres-backup` | ~1 CI run + 60s |
-| `postgres/tenants/*.conf`, `postgres/tenant.sql` | no rebuild; the `apply-tenants.sh` hook runs every poll cycle | 60s **after** the checkout cron pulls |
-| a tenant's schema | the tenant's own repo and deploy — never this repo | — |
-| `docker/docker-compose.yml`, `docker/.env`, `deploy/*.plugin` | the on-server git checkout only | needs the checkout cron, then a manual `make up` |
+## First server setup
 
-The deployer updates **images**, never the checkout. A cron keeps the clone fresh:
+1. Make the `postgres` and `pg-backup` GHCR packages public. Require CI on PRs to protected `main`.
+2. As `ghrunner`, run `bash scripts/bootstrap.sh` from a trusted checkout, or set `INSTALL_DIR`
+   when preparing another path. It clones or fast-forwards the repo and creates `docker/.env`.
+3. In `infra-runner/.env`, **append** `../infra-postgres/deploy/docker-compose.infra-runner.yml`
+   to the existing `COMPOSE_FILE`. Keep any other overlays already listed. Set:
 
-```
-*/5 * * * * git -C /home/ghrunner/infra-postgres pull --ff-only origin main
-```
-
----
-
-## Architecture
-
-Three services, defined in `docker/docker-compose.yml` under compose project `infra-postgres`:
-
-| Service | Image | Managed by | Networks |
-|---|---|---|---|
-| `postgres-init` | `ghcr.io/uye-ltd/postgres-init` | one-shot, `make up` | `vault-net` |
-| `postgres` | `ghcr.io/uye-ltd/postgres` | **deployer** | `postgres-net` |
-| `postgres-backup` | `ghcr.io/uye-ltd/pg-backup` | **deployer** | `postgres-net` |
-
-Applications join `postgres-net` as `external: true` and connect to host `postgres` on port 5432.
-The host port is bound to `127.0.0.1` only.
-
-### Where the password comes from
-
-No database password is stored in this repo or in `docker/.env`. The only credentials on the
-server are a Vault AppRole `role_id` / `secret_id`.
-
-```
-postgres-init  ──AppRole──▶  Vault (vault-net)
-      │                      reads secret/postgres/superuser
-      │
-      └── writes ──▶ postgres-secrets volume (/run/secrets/superuser_password, 0400, uid 999)
-                              │
-                     postgres reads it via POSTGRES_PASSWORD_FILE
-```
-
-`postgres` never joins `vault-net`. The handoff is a named volume rather than a bind mount or a
-compose secret, because the deployer cannot resolve host paths — see the constraints below.
-
-`POSTGRES_PASSWORD_FILE` is consumed only by `initdb`, on the first boot of an empty volume.
-After that the password lives in the cluster, so a stale file after a redeploy is harmless.
-
-### Constraints worth knowing before you edit anything
-
-**No service in `docker/docker-compose.yml` may declare a host bind mount.** The deployer runs
-`docker compose` from inside its own container, so a relative bind path resolves against the
-deployer's filesystem, not the host. That is why `postgresql.conf` is baked into the image and
-why `postgres-init` is a built image rather than a bind-mounted script.
-
-**One `.plugin` descriptor drives exactly one image and one service.** Hence `deploy/postgres.plugin`
-*and* `deploy/pg-backup.plugin`.
-
-**`PLUGIN_COMPOSE_DIR` must hold both `docker-compose.yml` and `.env`.** The deployer invokes
-compose with no `-f` and no `--env-file`, relying on discovery. It points at `docker/`.
-
-**The cosign identity ends in `ci.yml`**, not `deploy.yml` — signing happens in CI.
-
-**The GHCR packages must be public.** The deployer authenticates as a GitHub App, and App
-installation tokens cannot pull private GHCR packages.
-
----
-
-## First-time server setup
-
-Prerequisites, in order:
-
-1. `infra-vault` is deployed and unsealed (it creates `vault-net`).
-2. Seed the superuser password, with an admin token:
-   ```bash
-   vault kv put secret/postgres/superuser password="$(openssl rand -base64 32)"
+   ```dotenv
+   POSTGRES_COMPOSE_DIR=/home/ghrunner/infra-postgres
+   POSTGRES_NET=postgres-net
    ```
-3. Create the AppRole, from the `infra-vault` checkout:
-   ```bash
-   VAULT_TOKEN=<admin-token> ./scripts/new-app-role.sh postgres
+
+4. In the infra-runner checkout, run `docker compose up -d --no-deps deployer`. The deployer
+   verifies signed images before the first Postgres start. Check its `/health` endpoint and
+   `make status` here. Run `make backup` once after startup and verify `make backups`.
+5. Keep the server checkout current with a fast-forward-only cron, as in infra-edge:
+
+   ```cron
+   */5 * * * * git -C /home/ghrunner/infra-postgres pull --ff-only origin main
    ```
-4. Make the three GHCR packages public: `postgres`, `postgres-init`, `pg-backup`.
 
-Then, **as the `ghrunner` user** (the install path is load-bearing — `infra-runner` reaches this
-repo as `../infra-postgres/...`):
+The deployer updates images, not the checkout. SQL and descriptor changes take effect after that
+cron and the next poll; Compose/plugin changes also require recreating the deployer or affected
+service. Image updates cause a brief Postgres restart; this is a single-node cluster.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/uye-ltd/infra-postgres/main/scripts/bootstrap.sh | bash
-```
+## Tenant operations
 
-It clones to `~/infra-postgres`, creates `docker/.env`, and stops so you can paste in
-`VAULT_ROLE_ID` and `VAULT_SECRET_ID`. Re-run it to pull the signed images and start the stack.
+Create a descriptor locally with `make new-tenant APP=billing EXTENSIONS="vector"`. Before merging
+it, run `make seed-tenant APP=billing` on the server. The command adds missing passwords to
+`docker/.env`, preserves existing ones, and prints no password values. Transfer the owner and app
+passwords into the service's own environment or Compose secrets. After the PR reaches the server,
+the hook creates the database and applies role grants. `make apply-tenants` runs it immediately.
 
-### Registering with the deployer
+Removing a descriptor never deletes a database. Follow the manual decommission procedure in the
+tenant contract. Every cycle reapplies role passwords and the boundary, but it does not re-grant
+access to existing tables; a deliberate per-table `REVOKE` persists.
 
-In `infra-runner`'s `.env` — **append** to `COMPOSE_FILE`, never replace it, or the vault and
-portainer overlays are silently unregistered:
+## Backup and recovery
 
-```bash
-COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml:../infra-vault/docker-compose.infra-runner.yml:../infra-portainer/deploy/docker-compose.infra-runner.yml:../infra-postgres/deploy/docker-compose.infra-runner.yml
-POSTGRES_COMPOSE_DIR=/home/ghrunner/infra-postgres
-POSTGRES_CERT_IDENTITY=https://github.com/uye-ltd/infra-postgres/.github/workflows/ci.yml@refs/heads/main
-POSTGRES_NET=postgres-net
-```
-
-`VAULT_TOKEN`, `VAULT_ADDR` and `VAULT_NET` are already present from the infra-vault
-registration; `apply-tenants.sh` reads them out of the deployer's environment. That token's
-policy must allow `read` on `secret/data/postgres/superuser` and `secret/data/postgres/tenants/*`.
-Then:
+`postgres-backup` runs on `BACKUP_CRON` (default 03:00 UTC) and keeps runs for `RETENTION_DAYS`
+(default 14). Each run contains `globals.sql.gz` and one custom-format dump per tenant database.
+Files are private and written through `.partial` names; a `complete` marker identifies a run with
+no failed dumps. Concurrent runs are rejected. Copies are on the local Docker volume only: loss
+of the host loses them; there is no PITR or automatic failover.
 
 ```bash
-docker compose up -d --no-deps deployer
+make backup
+make backups
+make restore DB=billing AT=latest
 ```
 
----
+Restore validates the database name, timestamp, and dump before terminating that database's
+connections. It uses one transaction and leaves other tenants untouched. Stop the owning service
+first. A server loss requires recreating secrets and roles, then restoring tenant dumps.
 
-## Tenants
+## Development and checks
 
-A tenant is one service's database. It is declared by a few lines in
-`postgres/tenants/<app>.conf`:
+`make build && make up` uses locally built, unsigned images. Never run `make build` on the server.
+For local tenant application after building, use
+`PSQL_IMAGE=ghcr.io/uye-ltd/postgres:latest make apply-tenants`; production defaults to the locally
+verified `:verified` tag.
 
 ```bash
-# postgres/tenants/billing.conf
-EXTENSIONS="vector"     # created in the tenant's database; needs superuser, hence declared here
-CONNECTION_LIMIT=20     # per-database cap; the default, so it may be omitted
+docker compose -f docker/docker-compose.yml config --quiet
+tests/config.sh
+tests/apply-tenants.sh
+tests/tenant-isolation.sh
+tests/backup-restore.sh
+tests/compose-secret.sh  # requires Docker; exercises infra-runner's socket proxy
 ```
 
-The single template `postgres/tenant.sql` turns each descriptor into:
-
-| Object | Name | Password in Vault | Can |
-|---|---|---|---|
-| database | `billing` | — | `REVOKE ALL … FROM PUBLIC`: no other tenant can connect |
-| owner role | `billing_owner` | `secret/postgres/tenants/billing/owner` | owns the DB and `public`; runs migrations |
-| runtime role | `billing_app` | `secret/postgres/tenants/billing/app` | DML on whatever the owner creates (default privileges) |
-
-Everything inside the database is the service's business. See
-[docs/tenant-contract.md](docs/tenant-contract.md) for that side.
-
-### Adding one
-
-```bash
-VAULT_TOKEN=<admin-token> make new-tenant APP=billing EXTENSIONS="vector"
-```
-
-This writes `postgres/tenants/billing.conf` and two random passwords to Vault. Existing passwords
-are reused, never rotated. Commit and push; the deployer provisions it on the next poll cycle
-after the checkout cron runs. `make apply-tenants` does it immediately.
-
-Every descriptor is re-applied on **every** poll cycle, so the template must stay idempotent. CI
-enforces that by applying it twice, then checks the isolation guarantees
-(`tests/tenant-isolation.sh`).
-
-**Rotating a password:** `vault kv put secret/postgres/tenants/<app>/app password=…`. The hook
-applies it within a cycle, so restart the service right after.
-
-**Removing a tenant:** delete the `.conf`. The hook stops managing the database but never drops
-anything; the actual `DROP` is a manual step, described in the contract.
-
----
-
-## Backups
-
-`postgres-backup` runs on a cron schedule (default 03:00 UTC daily) and writes one directory per
-run into the `postgres-backups` volume:
-
-```
-/backups/20261013T030000Z/globals.sql.gz   roles and attributes (pg_dumpall --globals-only)
-/backups/20261013T030000Z/billing.dump     pg_dump -Fc, one per tenant database
-```
-
-Runs older than `RETENTION_DAYS` (default 14) are pruned. If one database fails to dump, the
-others are still written and the run exits non-zero.
-
-```bash
-make backup                                    # take one now
-make backups                                   # list runs
-make restore DB=billing [AT=20261013T030000Z]  # restore ONE tenant; prompts first
-```
-
-A restore terminates connections to that database and replays the dump with
-`pg_restore --clean --if-exists --single-transaction`. The database is not dropped, so the result
-is all-or-nothing and other tenants are never touched.
-
-**Losing the server:** bootstrap a fresh one. The hook re-creates every tenant (empty) with its
-passwords from Vault; then run `make restore DB=…` for each. Roles come from Vault and the
-descriptors, so `globals.sql.gz` is only needed for forensics.
-
-Files are written `.partial` and renamed on success, so a crash never leaves a truncated file that
-looks restorable. Backups are on local disk only: no off-site copy, no PITR. Losing the host loses
-the backups. Adding object-storage upload to `docker/pg-backup/backup.sh` is the natural next step.
-
----
-
-## Make targets
-
-| Target | Does |
-|---|---|
-| `make up` / `down` | start / stop the stack |
-| `make build` | build images locally (first run only — a local build is unsigned) |
-| `make status` / `logs` | `compose ps` / follow the postgres log |
-| `make psql` | superuser shell |
-| `make tenants` | tenant databases: owner, connection limit, live connections, size |
-| `make backup` / `backups` / `restore DB=… [AT=…]` | backup operations |
-| `make apply-tenants` | provision `postgres/tenants/*.conf` now |
-| `make new-tenant APP=… [EXTENSIONS=…]` | register a new tenant |
-| `make rotate-secrets` | re-read the superuser password from Vault into the volume |
-
----
-
-## Local development
-
-You need a Vault reachable on a network named `vault-net`. Point `docker/.env` at it, then:
-
-```bash
-make build && make up
-make psql   # SELECT extversion FROM pg_extension WHERE extname = 'vector';
-```
-
-`make build` produces unsigned images carrying the `ghcr.io/uye-ltd/*` tags. Never do this on the
-server: the deployer would refuse them, and `docker compose pull` is the supported path there.
+The SQL tests need a throwaway pgvector/Postgres cluster and the documented PG* and role password
+variables; CI supplies one. Docker Compose validation works without a `.env` file. Docker API
+access is required for container tests.

@@ -19,6 +19,7 @@ set -o pipefail
 # crond sets to a value that excludes /usr/local/bin — where pg_dump lives.
 # shellcheck disable=SC1091  # written by entrypoint.sh at container start
 . /etc/backup.env
+umask 077
 
 export PATH PGHOST PGPORT PGUSER
 PGPASSWORD="$(cat "$PASSWORD_FILE")"
@@ -28,7 +29,10 @@ log() { echo "[pg-backup] $(date -u +%Y-%m-%dT%H:%M:%SZ) $*"; }
 
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)"
 dir="${BACKUP_DIR}/${timestamp}"
-mkdir -p "$dir"
+mkdir -p "$BACKUP_DIR"
+exec 9> "$BACKUP_DIR/.backup.lock"
+flock -n 9 || { log 'ERROR: another backup is running'; exit 1; }
+mkdir "$dir" || { log "ERROR: backup run $timestamp already exists"; exit 1; }
 failed=0
 
 log "backing up cluster at ${PGUSER}@${PGHOST}:${PGPORT} → ${dir}"
@@ -67,9 +71,9 @@ for db in $dbs; do
 done
 
 log "pruning runs older than ${RETENTION_DAYS} days"
-find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -mtime "+${RETENTION_DAYS}" -print -exec rm -rf {} \;
+find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -mmin "+$((RETENTION_DAYS * 1440))" -print -exec rm -rf {} \;
 # Cluster-wide dumps from before the per-database layout. Remove once they have all aged out.
-find "$BACKUP_DIR" -maxdepth 1 -type f -name '*.sql.gz' -mtime "+${RETENTION_DAYS}" -print -delete
+find "$BACKUP_DIR" -maxdepth 1 -type f -name '*.sql.gz' -mmin "+$((RETENTION_DAYS * 1440))" -print -delete
 # Sweep up .partial files abandoned by an earlier crash.
 find "$BACKUP_DIR" -type f -name '*.partial' -mtime +1 -print -delete
 
@@ -77,4 +81,6 @@ if [ "$failed" -ne 0 ]; then
   log "ERROR: backup run ${timestamp} is incomplete"
   exit 1
 fi
+printf '%s\n' "$timestamp" > "${dir}/complete.partial"
+mv "${dir}/complete.partial" "${dir}/complete"
 log "done"

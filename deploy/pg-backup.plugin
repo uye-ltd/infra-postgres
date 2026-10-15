@@ -4,7 +4,7 @@
 
 PLUGIN_NAME=pg-backup
 PLUGIN_IMAGE=ghcr.io/${GITHUB_ORG}/pg-backup:latest
-PLUGIN_CERT_IDENTITY=${POSTGRES_CERT_IDENTITY}
+PLUGIN_CERT_IDENTITY=https://github.com/${GITHUB_ORG}/infra-postgres/.github/workflows/ci.yml@refs/heads/main
 PLUGIN_COMPOSE_PROJECT=infra-postgres
 PLUGIN_COMPOSE_DIR=/workspace-postgres/docker
 PLUGIN_COMPOSE_SERVICE=postgres-backup

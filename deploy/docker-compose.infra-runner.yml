@@ -5,20 +5,16 @@
 #   - docker compose can update those services in-place
 #   - the apply-tenants.sh post-deploy hook is reachable at /workspace-postgres/scripts/
 #
-# Activate by APPENDING to infra-runner's existing .env COMPOSE_FILE value — do not replace it,
-# or the vault and portainer overlays are silently unregistered:
-#   COMPOSE_FILE=docker-compose.yml:docker-compose.override.yml:../infra-vault/docker-compose.infra-runner.yml:../infra-portainer/deploy/docker-compose.infra-runner.yml:../infra-postgres/deploy/docker-compose.infra-runner.yml
+# Activate by APPENDING to infra-runner's existing .env COMPOSE_FILE value. Preserve any
+# overlays already listed there; replacing the value unregisters their plugins.
 #
 # Prerequisites (also in infra-runner's .env):
 #   POSTGRES_COMPOSE_DIR=/home/ghrunner/infra-postgres
-#   POSTGRES_CERT_IDENTITY=https://github.com/uye-ltd/infra-postgres/.github/workflows/ci.yml@refs/heads/main
 #   POSTGRES_NET=postgres-net
-# VAULT_TOKEN, VAULT_ADDR and VAULT_NET are already present from the infra-vault registration —
-# the token's policy must allow reading secret/data/postgres/tenants/*;
-# apply-tenants.sh reads all of them out of the deployer's environment.
+# The server-only docker/.env holds passwords and is read from the read-only checkout mount.
 services:
   deployer:
     volumes:
       - ${POSTGRES_COMPOSE_DIR}:/workspace-postgres:ro
-      - ${POSTGRES_COMPOSE_DIR}/deploy/postgres.plugin:/plugins/postgres.plugin:ro
-      - ${POSTGRES_COMPOSE_DIR}/deploy/pg-backup.plugin:/plugins/pg-backup.plugin:ro
+      - ${POSTGRES_COMPOSE_DIR}/deploy/postgres.plugin:/plugins/00-postgres.plugin:ro
+      - ${POSTGRES_COMPOSE_DIR}/deploy/pg-backup.plugin:/plugins/10-pg-backup.plugin:ro
