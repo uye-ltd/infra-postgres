@@ -31,4 +31,17 @@ load_passwords "$tmp/seed.env" POSTGRES_PASSWORD TENANT_CI_ALPHA_OWNER_PASSWORD 
 [ "${PASSWORDS[TENANT_CI_ALPHA_OWNER_PASSWORD]}" = "$owner" ]
 [ "${PASSWORDS[TENANT_CI_ALPHA_APP_PASSWORD]}" = "$app" ]
 [ "$(python3 -c 'import os,sys; print(oct(os.stat(sys.argv[1]).st_mode & 0o777))' "$tmp/seed.env")" = 0o600 ]
-echo 'secret and tenant config checks passed'
+
+# These are deployment boundaries: Compose runs inside infra-runner, and only the deployer
+# may pull/tag an image after cosign verification. `config` needs no Docker daemon.
+docker compose --env-file /dev/null -f "$root/docker/docker-compose.yml" config --format json |
+  python3 -c '
+import json, sys
+c = json.load(sys.stdin)
+assert c["secrets"]["superuser_password"]["environment"] == "POSTGRES_PASSWORD"
+assert set(c["services"]) == {"postgres", "postgres-backup"}
+for name, service in c["services"].items():
+    assert service["pull_policy"] == "never", name
+    assert all(v["type"] != "bind" for v in service.get("volumes", [])), name
+'
+echo 'secret, tenant, and deploy config checks passed'
