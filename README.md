@@ -3,6 +3,11 @@
 Postgres 18 + [pgvector](https://github.com/pgvector/pgvector) for the UYE server, deployed by
 [infra-runner](https://github.com/uye-ltd/infra-runner)'s GitOps deployer.
 
+One shared cluster, many tenants. Each service gets its own database here and owns everything
+inside it: schema, migrations, per-database settings, and its own deploy. This repo owns only the
+cluster and the tenants' boundaries: which databases exist, their roles and passwords, isolation,
+extensions, and backups. Service authors start with [docs/tenant-contract.md](docs/tenant-contract.md).
+
 Push to `main`. CI builds the images, signs them with cosign, and the deployer on the server
 verifies the signature and rolls them out within a minute. There is no deploy job, no SSH step,
 and no deploy credentials anywhere.
@@ -14,8 +19,9 @@ and no deploy credentials anywhere.
 ```
 git push main
    │
-   ├─ CI: validate      compose config; every postgres/roles/*.sql applied twice
-   │                    against a throwaway cluster (proves idempotence); shellcheck
+   ├─ CI: validate      compose config; every tenant applied twice against a throwaway
+   │                    cluster (proves idempotence); tenant isolation checks;
+   │                    backup → single-tenant restore round-trip; shellcheck
    │
    └─ CI: build         buildah build → push to GHCR → cosign sign BY DIGEST
       (self-hosted)     three images: postgres, postgres-init, pg-backup
@@ -25,7 +31,7 @@ git push main
          1. new digest?
          2. cosign verify against POSTGRES_CERT_IDENTITY  ─── fails ──▶ no deploy, /health = 503
          3. docker compose up -d --no-deps <service>
-         4. post-deploy hook: scripts/apply-roles.sh
+         4. post-deploy hook: scripts/apply-tenants.sh
 ```
 
 Signature verification is the gate. An image that CI did not sign is never deployed.
@@ -36,7 +42,8 @@ Signature verification is the gate. An image that CI did not sign is never deplo
 |---|---|---|
 | `docker/postgres/Dockerfile`, `postgresql.conf` | image rebuild → signed → deployer recreates `postgres` | ~1 CI run + 60s |
 | `docker/pg-backup/*` | image rebuild → deployer recreates `postgres-backup` | ~1 CI run + 60s |
-| `postgres/roles/*.sql` | no rebuild; the `apply-roles.sh` hook runs every poll cycle | 60s **after** the checkout cron pulls |
+| `postgres/tenants/*.conf`, `postgres/tenant.sql` | no rebuild; the `apply-tenants.sh` hook runs every poll cycle | 60s **after** the checkout cron pulls |
+| a tenant's schema | the tenant's own repo and deploy — never this repo | — |
 | `docker/docker-compose.yml`, `docker/.env`, `deploy/*.plugin` | the on-server git checkout only | needs the checkout cron, then a manual `make up` |
 
 The deployer updates **images**, never the checkout. A cron keeps the clone fresh:
@@ -138,7 +145,9 @@ POSTGRES_NET=postgres-net
 ```
 
 `VAULT_TOKEN`, `VAULT_ADDR` and `VAULT_NET` are already present from the infra-vault
-registration; `apply-roles.sh` reads them out of the deployer's environment. Then:
+registration; `apply-tenants.sh` reads them out of the deployer's environment. That token's
+policy must allow `read` on `secret/data/postgres/superuser` and `secret/data/postgres/tenants/*`.
+Then:
 
 ```bash
 docker compose up -d --no-deps deployer
@@ -146,45 +155,80 @@ docker compose up -d --no-deps deployer
 
 ---
 
-## Adding an application database
+## Tenants
+
+A tenant is one service's database. It is declared by a few lines in
+`postgres/tenants/<app>.conf`:
 
 ```bash
-VAULT_TOKEN=<admin-token> make new-role APP=myapp
+# postgres/tenants/billing.conf
+EXTENSIONS="vector"     # created in the tenant's database; needs superuser, hence declared here
+CONNECTION_LIMIT=20     # per-database cap; the default, so it may be omitted
 ```
 
-This writes a random password to `secret/postgres/roles/myapp` and generates
-`postgres/roles/myapp.sql` from the `app-example.sql` template. Review it, commit, push. The
-deployer applies it on the next poll cycle after the checkout cron runs; `make apply-roles` does
-it immediately.
+The single template `postgres/tenant.sql` turns each descriptor into:
 
-The application then reads its own password from Vault and connects to
-`postgresql://myapp:<password>@postgres:5432/myapp` from a container on `postgres-net`.
+| Object | Name | Password in Vault | Can |
+|---|---|---|---|
+| database | `billing` | — | `REVOKE ALL … FROM PUBLIC`: no other tenant can connect |
+| owner role | `billing_owner` | `secret/postgres/tenants/billing/owner` | owns the DB and `public`; runs migrations |
+| runtime role | `billing_app` | `secret/postgres/tenants/billing/app` | DML on whatever the owner creates (default privileges) |
 
-Every role file is re-applied on **every** poll cycle, so all of it must stay idempotent. CI
-enforces this by applying each file twice against a throwaway cluster.
+Everything inside the database is the service's business. See
+[docs/tenant-contract.md](docs/tenant-contract.md) for that side.
 
-`app-example.sql` is a template and is skipped by `apply-roles.sh`.
+### Adding one
+
+```bash
+VAULT_TOKEN=<admin-token> make new-tenant APP=billing EXTENSIONS="vector"
+```
+
+This writes `postgres/tenants/billing.conf` and two random passwords to Vault. Existing passwords
+are reused, never rotated. Commit and push; the deployer provisions it on the next poll cycle
+after the checkout cron runs. `make apply-tenants` does it immediately.
+
+Every descriptor is re-applied on **every** poll cycle, so the template must stay idempotent. CI
+enforces that by applying it twice, then checks the isolation guarantees
+(`tests/tenant-isolation.sh`).
+
+**Rotating a password:** `vault kv put secret/postgres/tenants/<app>/app password=…`. The hook
+applies it within a cycle, so restart the service right after.
+
+**Removing a tenant:** delete the `.conf`. The hook stops managing the database but never drops
+anything; the actual `DROP` is a manual step, described in the contract.
 
 ---
 
 ## Backups
 
-`postgres-backup` runs `pg_dumpall --clean --if-exists | gzip` on a cron schedule into the
-`postgres-backups` volume, then prunes anything older than `RETENTION_DAYS`. Defaults: 03:00 UTC
-daily, 14 days.
+`postgres-backup` runs on a cron schedule (default 03:00 UTC daily) and writes one directory per
+run into the `postgres-backups` volume:
+
+```
+/backups/20261013T030000Z/globals.sql.gz   roles and attributes (pg_dumpall --globals-only)
+/backups/20261013T030000Z/billing.dump     pg_dump -Fc, one per tenant database
+```
+
+Runs older than `RETENTION_DAYS` (default 14) are pruned. If one database fails to dump, the
+others are still written and the run exits non-zero.
 
 ```bash
 make backup                                    # take one now
-make backups                                   # list them
-make restore FILE=/backups/uye-<ts>.sql.gz     # destructive; prompts first
+make backups                                   # list runs
+make restore DB=billing [AT=20261013T030000Z]  # restore ONE tenant; prompts first
 ```
 
-Dumps are written to `<name>.sql.gz.partial` and renamed on success, so a crash never leaves a
-truncated file that looks restorable.
+A restore terminates connections to that database and replays the dump with
+`pg_restore --clean --if-exists --single-transaction`. The database is not dropped, so the result
+is all-or-nothing and other tenants are never touched.
 
-These are cluster-wide logical dumps to local disk. There is no off-site copy and no
-point-in-time recovery — losing the host loses the backups. Adding object-storage upload to
-`docker/pg-backup/backup.sh` is the natural next step.
+**Losing the server:** bootstrap a fresh one. The hook re-creates every tenant (empty) with its
+passwords from Vault; then run `make restore DB=…` for each. Roles come from Vault and the
+descriptors, so `globals.sql.gz` is only needed for forensics.
+
+Files are written `.partial` and renamed on success, so a crash never leaves a truncated file that
+looks restorable. Backups are on local disk only: no off-site copy, no PITR. Losing the host loses
+the backups. Adding object-storage upload to `docker/pg-backup/backup.sh` is the natural next step.
 
 ---
 
@@ -196,9 +240,10 @@ point-in-time recovery — losing the host loses the backups. Adding object-stor
 | `make build` | build images locally (first run only — a local build is unsigned) |
 | `make status` / `logs` | `compose ps` / follow the postgres log |
 | `make psql` | superuser shell |
-| `make backup` / `backups` / `restore FILE=…` | backup operations |
-| `make apply-roles` | sync `postgres/roles/*.sql` now |
-| `make new-role APP=…` | stage a new application role |
+| `make tenants` | tenant databases: owner, connection limit, live connections, size |
+| `make backup` / `backups` / `restore DB=… [AT=…]` | backup operations |
+| `make apply-tenants` | provision `postgres/tenants/*.conf` now |
+| `make new-tenant APP=… [EXTENSIONS=…]` | register a new tenant |
 | `make rotate-secrets` | re-read the superuser password from Vault into the volume |
 
 ---

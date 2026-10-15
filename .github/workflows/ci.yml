@@ -7,6 +7,8 @@ on:
     paths:
       - 'docker/**'
       - 'postgres/**'
+      - 'scripts/**'
+      - 'tests/**'
       - '.github/workflows/**'
 
 jobs:
@@ -15,7 +17,15 @@ jobs:
     permissions:
       contents: read
 
-    # pgvector rather than plain postgres:18 — postgres/roles/*.sql does CREATE EXTENSION vector,
+    env:
+      PGHOST: localhost
+      PGPORT: 5432
+      PGUSER: postgres
+      PGPASSWORD: ci-password
+      OWNER_PASSWORD: ci-owner-password
+      APP_PASSWORD: ci-app-password
+
+    # pgvector rather than plain postgres:18 — the ci-alpha test tenant does CREATE EXTENSION vector,
     # so a stock image would fail here for reasons that have nothing to do with the SQL.
     services:
       postgres:
@@ -38,30 +48,26 @@ jobs:
         # It must succeed with no .env present, which is why every variable has a default.
         run: docker compose -f docker/docker-compose.yml config >/dev/null
 
-      - name: Apply every role file against a real cluster
-        # Not a lint: this actually executes the SQL, which is the only way to catch the \gexec
-        # and "CREATE DATABASE cannot run inside a transaction" traps. Runs twice, because the
-        # deployer re-applies these on every poll cycle — the second pass proves idempotence.
-        env:
-          PGHOST: localhost
-          PGUSER: postgres
-          PGPASSWORD: ci-password
-          APP_PASSWORD: ci-app-password
-        run: |
-          for pass in 1 2; do
-            echo "::group::pass ${pass}"
-            for f in postgres/roles/*.sql; do
-              echo "Applying $f"
-              psql -v ON_ERROR_STOP=1 -d postgres -f "$f"
-            done
-            echo "::endgroup::"
-          done
-          echo "All role files applied twice — idempotent"
+      - name: Apply every tenant twice against a real cluster
+        # Not a lint: this actually executes postgres/tenant.sql, which is the only way to catch the
+        # \gexec and "CREATE DATABASE cannot run inside a transaction" traps. Runs twice, because the
+        # deployer re-applies tenants on every poll cycle — the second pass proves idempotence.
+        # Also parses every postgres/tenants/*.conf, so a malformed descriptor fails here, not on
+        # the server.
+        run: tests/apply-tenants.sh
+
+      - name: Check tenant isolation
+        run: tests/tenant-isolation.sh
+
+      - name: Back up and restore a single tenant
+        # Builds pg-backup and runs it the way crond does (env -i), so the crond PATH trap is
+        # covered too. The service container is reachable from `docker run --network host`.
+        run: tests/backup-restore.sh
 
       - name: Check scripts with shellcheck
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
-          shellcheck scripts/*.sh docker/*/entrypoint.sh docker/pg-backup/backup.sh
+          shellcheck -x scripts/*.sh scripts/lib/*.sh tests/*.sh docker/*/entrypoint.sh docker/pg-backup/*.sh
 
   build:
     name: Build, push, and sign ${{ matrix.image }}

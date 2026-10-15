@@ -9,4 +9,4 @@ PLUGIN_COMPOSE_PROJECT=infra-postgres
 PLUGIN_COMPOSE_DIR=/workspace-postgres/docker
 PLUGIN_COMPOSE_SERVICE=postgres-backup
 
-# No post-deploy hook: role sync is attached to postgres.plugin and would be redundant here.
+# No post-deploy hook: tenant provisioning is attached to postgres.plugin and would be redundant here.

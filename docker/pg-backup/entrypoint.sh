@@ -1,5 +1,9 @@
 #!/bin/sh
 # Install a crontab from $BACKUP_CRON and hand off to busybox crond in the foreground.
+#
+# With arguments, write the environment file and exec them instead of crond — e.g.
+# `docker run ... pg-backup env -i /bin/sh /backup.sh` for a one-off run (that is how CI tests
+# the scheduled path, with crond's empty environment).
 set -eu
 
 BACKUP_CRON="${BACKUP_CRON:-0 3 * * *}"
@@ -32,6 +36,10 @@ mkdir -p /etc/crontabs "${BACKUP_DIR:-/backups}"
 # instead of vanishing into a mail spool that does not exist.
 echo "${BACKUP_CRON} /backup.sh >> /proc/1/fd/1 2>> /proc/1/fd/2" > /etc/crontabs/root
 chmod 0600 /etc/crontabs/root
+
+if [ "$#" -gt 0 ]; then
+  exec "$@"
+fi
 
 log "schedule: ${BACKUP_CRON}"
 log "retention: ${RETENTION_DAYS} days"

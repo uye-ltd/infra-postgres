@@ -10,11 +10,12 @@ FROM docker.io/postgres:18-alpine
 
 LABEL org.opencontainers.image.source="https://github.com/uye-ltd/infra-postgres" \
       org.opencontainers.image.title="uye-pg-backup" \
-      org.opencontainers.image.description="Cron-scheduled pg_dumpall backups with retention pruning"
+      org.opencontainers.image.description="Cron-scheduled per-database pg_dump backups with retention pruning and single-database restore"
 
 COPY entrypoint.sh /entrypoint.sh
 COPY backup.sh /backup.sh
-RUN chmod +x /entrypoint.sh /backup.sh
+COPY restore.sh /restore.sh
+RUN chmod +x /entrypoint.sh /backup.sh /restore.sh
 
 VOLUME ["/backups"]
 

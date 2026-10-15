@@ -138,7 +138,7 @@ echo "       POSTGRES_CERT_IDENTITY=https://github.com/uye-ltd/infra-postgres/.g
 echo "       POSTGRES_NET=postgres-net"
 echo ""
 echo "     (VAULT_TOKEN, VAULT_ADDR and VAULT_NET are already there from infra-vault —"
-echo "      apply-roles.sh reads them out of the deployer's environment.)"
+echo "      apply-tenants.sh reads them out of the deployer's environment.)"
 echo ""
 echo "     Check it, then recreate only the deployer:"
 echo "       grep -E '^COMPOSE_FILE|^POSTGRES_|^VAULT_' .env"
