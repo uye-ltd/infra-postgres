@@ -33,7 +33,6 @@ if [ ! -f docker/.env ]; then
   mv "$tmp" docker/.env
   trap - EXIT
 fi
-chmod 0600 docker/.env
 # shellcheck source=scripts/lib/secrets.sh
 . scripts/lib/secrets.sh
 load_passwords docker/.env POSTGRES_PASSWORD

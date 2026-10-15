@@ -32,7 +32,11 @@ SQL, descriptors and hook scripts are read from that checkout, not from a signed
 
 ## Server secrets
 
-The ignored `docker/.env` has mode `0600`. It contains `POSTGRES_PASSWORD` and per-tenant keys
+The ignored `docker/.env` starts at mode `0600` locally. On the server, Ansible sets mode `0640`
+with the dedicated `infra-postgres-secrets` group and adds that numeric GID to the
+capability-limited deployer. The `docker/` directory is setgid so atomic secret updates keep
+that group. It
+contains `POSTGRES_PASSWORD` and per-tenant keys
 `TENANT_<APP>_OWNER_PASSWORD` / `TENANT_<APP>_APP_PASSWORD`, with `<APP>` uppercase and hyphens
 replaced by underscores. Every password is 64 lowercase hex characters. Use `scripts/bootstrap.sh`
 for the first superuser password and `make seed-tenant APP=<name>` before merging a new tenant.

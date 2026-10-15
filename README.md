@@ -19,7 +19,10 @@ the server also pulls SQL, descriptors, and hook scripts directly from the check
 
 ## Secrets
 
-The server-only `docker/.env` has mode `0600` and is never committed. It contains a 64-character
+The server-only `docker/.env` is never committed. Ansible sets mode `0640` with a dedicated
+`infra-postgres-secrets` group so the capability-limited deployer can read it through its
+read-only mount. Ansible makes `docker/` setgid so secret rotation keeps the group. Local
+bootstrap starts with mode `0600`. The file contains a 64-character
 hex `POSTGRES_PASSWORD` plus two keys per tenant, for example:
 
 ```dotenv
@@ -40,26 +43,15 @@ a tenant role, replace its key in `.env`, let the hook apply it, and update the 
 
 ## First server setup
 
-1. Make the `postgres` and `pg-backup` GHCR packages public. Require CI on PRs to protected `main`.
-2. As `ghrunner`, run `bash scripts/bootstrap.sh` from a trusted checkout, or set `INSTALL_DIR`
-   when preparing another path. It clones or fast-forwards the repo, creates `docker/.env`, and
-   generates missing passwords for descriptors already in the checkout.
-3. In `infra-runner/.env`, **append** `../infra-postgres/deploy/docker-compose.infra-runner.yml`
-   to the existing `COMPOSE_FILE`. Keep any other overlays already listed. Set:
-
-   ```dotenv
-   POSTGRES_COMPOSE_DIR=/home/ghrunner/infra-postgres
-   POSTGRES_NET=postgres-net
-   ```
-
-4. In the infra-runner checkout, run `docker compose up -d --no-deps deployer`. The deployer
-   verifies signed images before the first Postgres start. Check its `/health` endpoint and
-   `make status` here. Run `make backup` once after startup and verify `make backups`.
-5. Keep the server checkout current with a fast-forward-only cron, as in infra-edge:
-
-   ```cron
-   */5 * * * * git -C /home/ghrunner/infra-postgres pull --ff-only origin main
-   ```
+1. Require CI on PRs to protected `main`. Merge the release and wait for both Buildah jobs and
+   signed-digest promotion. Make the resulting `postgres` and `pg-backup` GHCR packages public.
+2. From `infra-ansible`, run
+   `ansible-playbook -i inventory/hosts.yml playbooks/postgres.yml`. It checks both cosign
+   signatures before touching the runner, creates server-only passwords, grants the deployer
+   group read access to `.env`, preserves all existing overlays when registering Postgres,
+   checks `/health`, takes an initial backup, and installs the fast-forward-only checkout cron.
+3. Check `make status` and `make backups` from `/home/ghrunner/infra-postgres`. The Ansible
+   playbook fails if the deployer is unhealthy or no complete backup exists.
 
 The deployer updates images, not the checkout. SQL and descriptor changes take effect after that
 cron and the next poll; Compose/plugin changes also require recreating the deployer or affected

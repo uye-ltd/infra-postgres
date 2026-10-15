@@ -9,6 +9,9 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 tenant_validate_name "$app"
 env_file="${POSTGRES_ENV_FILE:-$root/docker/.env}"
 [ -f "$env_file" ] || { echo "missing $env_file; run bootstrap.sh first" >&2; exit 1; }
+# shellcheck source=scripts/lib/secrets.sh
+. "$root/scripts/lib/secrets.sh"
+mode="$(password_file_mode "$env_file")"
 
 umask 077
 tmp="$(mktemp "${env_file}.XXXXXX")"
@@ -27,7 +30,9 @@ for kind in owner app; do
     echo "generated $key"
   fi
 done
-chmod 0600 "$tmp"
+# Keep the server's group-readable mode (0640) across atomic replacement. Local .env files
+# created by bootstrap keep their initial 0600 mode.
+chmod "$mode" "$tmp"
 mv "$tmp" "$env_file"
 trap - EXIT
 echo "Use the values in $env_file to configure the tenant service securely."

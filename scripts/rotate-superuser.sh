@@ -8,6 +8,7 @@ env_file=docker/.env
 # shellcheck source=scripts/lib/secrets.sh
 . scripts/lib/secrets.sh
 load_passwords "$env_file" POSTGRES_PASSWORD
+mode="$(password_file_mode "$env_file")"
 old_password="${PASSWORDS[POSTGRES_PASSWORD]}"
 superuser="$(sed -n 's/^POSTGRES_USER=//p' "$env_file")"
 superuser="${superuser:-postgres}"
@@ -32,7 +33,7 @@ while IFS= read -r line || [ -n "$line" ]; do
     printf '%s\n' "$line"
   fi
 done < "$env_file" > "$tmp"
-chmod 0600 "$tmp"
+chmod "$mode" "$tmp"
 
 change_role() {
   local password="$1"

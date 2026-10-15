@@ -1,10 +1,20 @@
 # shellcheck shell=bash
 # Read only requested password keys from Compose's server-side .env. Never source it as shell.
 # Passwords are 32 random bytes encoded as lowercase hex, avoiding Compose/shell quoting rules.
+password_file_mode() {
+  local mode
+  mode="$(python3 -c 'import os,sys; print(format(os.stat(sys.argv[1]).st_mode & 0o777, "o"))' "$1")" || return 1
+  case "$mode" in
+    600|640) printf '%s\n' "$mode" ;;
+    *) echo "$1: secret file mode must be 0600 or 0640 (got $mode)" >&2; return 1 ;;
+  esac
+}
+
 load_passwords() {
   local file="$1" line key value wanted_key lineno=0
   shift
   [ -f "$file" ] || { echo "missing $file" >&2; return 1; }
+  password_file_mode "$file" >/dev/null || return 1
   declare -gA PASSWORDS=()
   local -A wanted=()
   for wanted_key in "$@"; do wanted["$wanted_key"]=1; done

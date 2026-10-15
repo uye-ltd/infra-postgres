@@ -14,6 +14,10 @@
 # The server-only docker/.env holds passwords and is read from the read-only checkout mount.
 services:
   deployer:
+    # The deployer drops all capabilities, including DAC_OVERRIDE. Give it read access to
+    # docker/.env through its dedicated host group.
+    group_add:
+      - ${POSTGRES_SECRETS_GID:?set to the numeric infra-postgres-secrets group ID}
     volumes:
       - ${POSTGRES_COMPOSE_DIR}:/workspace-postgres:ro
       - ${POSTGRES_COMPOSE_DIR}/deploy/postgres.plugin:/plugins/00-postgres.plugin:ro
