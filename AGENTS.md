@@ -1,73 +1,22 @@
-# AGENTS.md
+# AGENTS.md — infra-postgres
 
 ## Commits
 
-After each sufficiently large, meaningful change, stop and give the user a ready-to-use commit
-message. Never run `git commit`; the user commits manually.
+Never run `git commit` or `git push`. Give the user a ready-to-use commit message after each meaningful change. The user commits manually.
 
-## Ownership
+## Ownership and delivery
 
-Postgres 18 + pgvector, one cluster with one database per tenant. This repo owns the cluster and
-tenant boundary: databases, owner/app roles, passwords, isolation, extensions, and backups.
-Service schemas, migrations and deploys belong to the service repos. Keep `postgres/tenant.sql`
-and `docs/tenant-contract.md` aligned.
+Postgres 18 + pgvector, one cluster with one database per tenant. This repo owns tenant databases, owner/app roles, passwords, isolation, extensions and backups. Service schemas and migrations belong to service repositories. Keep `postgres/tenant.sql` and `docs/tenant-contract.md` aligned.
 
-## Delivery
+CI validates SQL, isolation and backup/restore, builds `postgres` and `pg-backup` images with OCI revision labels, signs both digests and promotes both to `latest` only after checks pass. Protected `main` and public GHCR packages are required. CI never SSHes to the server.
 
-CI never deploys. On `main`, self-hosted infra-runner jobs build the `postgres` and `pg-backup`
-images with Buildah, push SHA tags and cosign-sign their digests. A promotion job verifies both
-signatures before moving `latest`. infra-runner's pull-based deployer verifies the exact signing
-identity (`infra-postgres/.github/workflows/ci.yml@refs/heads/main`) and deploys one service per
-plugin. There is no SSH step or server deploy credential in GitHub.
+Production deployment is owned by `infra-ansible/roles/uye_deploy`, which copies root-owned SQL/descriptors from the Ansible control machine. The executor verifies both images as one release, deploys fixed Compose services, checks health and invokes an unprivileged host `psql` job for tenant provisioning. No Docker API, plugin descriptor, generic hook or server checkout is involved in tenant provision. A failure blocks release acceptance and is observable in executor status. A failed post-update health check restores the previous signed digest.
 
-`deploy/postgres.plugin` and `deploy/pg-backup.plugin` are mounted as
-`/plugins/00-postgres.plugin` and `/plugins/10-pg-backup.plugin`, respectively. That order starts
-Postgres first. Each descriptor controls exactly one image and service. The Postgres descriptor
-has a blocking health wait after image updates and a blocking tenant hook on every poll. Failed
-signature verification or a blocking hook makes the deployer `/health` return 503.
+`deploy/*.plugin` and `deploy/docker-compose.infra-runner.yml` are retired and inert. Never restore the old overlay, secret group on the poller, or checkout mounts. `playbooks/postgres.yml` must be the new Ansible executor path; never register Postgres with the old deployer.
 
-The deployer updates images, not the server checkout. A fast-forward-only cron updates the clone
-at `/home/ghrunner/infra-postgres` every five minutes. Protect `main` with required CI checks:
-SQL, descriptors and hook scripts are read from that checkout, not from a signed image.
+## Secrets and local commands
 
-## Server secrets
-
-The ignored `docker/.env` starts at mode `0600` locally. On the server, Ansible sets mode `0640`
-with the dedicated `infra-postgres-secrets` group and adds that numeric GID to the
-capability-limited deployer. The `docker/` directory is setgid so atomic secret updates keep
-that group. It
-contains `POSTGRES_PASSWORD` and per-tenant keys
-`TENANT_<APP>_OWNER_PASSWORD` / `TENANT_<APP>_APP_PASSWORD`, with `<APP>` uppercase and hyphens
-replaced by underscores. Every password is 64 lowercase hex characters. Use `scripts/bootstrap.sh`
-for the first superuser password and `make seed-tenant APP=<name>` before merging a new tenant.
-
-Compose's environment-sourced secret supplies `/run/secrets/superuser_password` to Postgres and
-backup. It is a file in the container, sourced from server `.env`, not a Swarm encrypted secret.
-The tenant hook parses only required keys; it does not source `.env`. It sends role passwords to a
-temporary psql container on stdin, uses `postgres:verified` with `--pull=never`, and never puts
-password values in Docker argv or container configuration. The deployer sees the server checkout
-read-only, including `.env`; treat the deployer as host-root-equivalent.
-
-`POSTGRES_PASSWORD_FILE` seeds an empty cluster only. Changing `.env` alone does not rotate the
-live database password. Use `make rotate-superuser`, which updates the role, rewrites `.env`,
-recreates the two services from locally verified images, and takes a backup. Tenant password
-changes are applied by the next tenant hook cycle and require updating the service secret.
-
-## Compose constraints
-
-- No service in `docker/docker-compose.yml` may declare a host bind mount. The deployer runs
-  Compose inside its own container, so bind source paths would resolve incorrectly on the Docker
-  host. Configuration is baked into images; persistent state uses named volumes.
-- `PLUGIN_COMPOSE_DIR=/workspace-postgres/docker` holds both the Compose file and server `.env`.
-  Compose runs with no `-f` or `--env-file`. Optional variables need defaults so `compose config`
-  works without `.env`.
-- Post-deploy hook paths are relative to `PLUGIN_COMPOSE_DIR`: `../scripts/...`.
-- Inside `apply-tenants.sh`, tenant descriptors are read through the deployer's container path,
-  while `tenant.sql` is bind-mounted into a temporary psql container from the **host** path
-  `${POSTGRES_COMPOSE_DIR}/postgres`. The main Compose services still have no host bind mounts.
-- The two GHCR packages must be public for infra-runner's GitHub App path.
-- A signed image can cause a brief restart; this is a single-node cluster without automatic
-  rollback. Promote a previously signed digest for image rollback.
+Production secrets are under `/etc/uye-deploy/secrets/`; only the tenant job group can read the tenant password file. The executor supplies the superuser password as a Compose file secret without placing it in Docker argv or inspect. `/etc/uye-deploy/postgres/` contains root-owned SQL and descriptor snapshots. Updates require Ansible. `docker/.env` and `make` targets remain for local development; `make seed-tenant` on the server checkout does not update production state.
 
 ## Tenants
 
@@ -106,13 +55,13 @@ tests/config.sh                                  # secret parser failure paths
 tests/apply-tenants.sh                           # twice for idempotence
 tests/tenant-isolation.sh                        # owner/app grants and isolation
 tests/backup-restore.sh                          # cron PATH and single-db round-trip
-tests/compose-secret.sh                          # Docker proxy, secret and hook integration
+tests/compose-secret.sh                          # local Compose secret, tenant and backup integration
 tests/promote-images.sh                         # signed candidates before latest promotion
 ```
 
 Shellcheck covers `scripts/*.sh`, `scripts/lib/*.sh`, `tests/*.sh`, and Docker entrypoints.
 Buildah requires fully-qualified `FROM`, `--isolation=chroot`, and a configured storage
 `runRoot` on the self-hosted runner. Never run `make build` on the server: it would create unsigned
-images under deployer-managed tags. The server's first start goes through signature verification.
+unsigned images under production-style tags. The server's first start goes through signature verification.
 Local development may use `make build && make up`; use
 `PSQL_IMAGE=ghcr.io/uye-ltd/postgres:latest make apply-tenants` for a locally built image.

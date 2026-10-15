@@ -1,6 +1,6 @@
 -- Provision one tenant: a database plus its two roles. The single template for every tenant.
 --
--- Applied by scripts/apply-tenants.sh, which the deployer runs on EVERY poll cycle, once per
+-- Applied by the Ansible-managed unprivileged tenant job on every executor cycle, once per
 -- postgres/tenants/<app>.conf — so everything here must be idempotent and safe to re-run forever.
 -- CI applies it twice to prove that.
 --
@@ -49,7 +49,7 @@ SELECT format('CREATE ROLE %I LOGIN', :'owner')
 SELECT format('CREATE ROLE %I LOGIN', :'app')
  WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'app')\gexec
 
--- Unconditional, so rotating a password in docker/.env propagates on the next cycle. The attribute list
+-- Unconditional, so rotating a password in the Ansible-managed secret file propagates on the next cycle. The attribute list
 -- also pins the roles down should anyone have widened them by hand.
 ALTER ROLE :"owner" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS
   PASSWORD :'owner_password';
@@ -74,7 +74,7 @@ GRANT CONNECT, TEMPORARY ON DATABASE :"db" TO :"app";
 
 -- Installing an extension usually needs superuser, which is why extensions are declared in the
 -- tenant's .conf here rather than created by the service's own migrations.
--- Only missing ones are emitted, which keeps a NOTICE out of the deployer log every cycle.
+-- Only missing ones are emitted, which keeps a NOTICE out of the provision log every cycle.
 -- Removing a name from EXTENSIONS does not drop the extension: the service's data may depend on it.
 SELECT format('CREATE EXTENSION IF NOT EXISTS %I', e)
   FROM unnest(string_to_array(:'extensions', ' ')) AS e

@@ -13,15 +13,15 @@ make new-tenant APP=billing EXTENSIONS="vector"
 ```
 
 The name is kebab-case and matches the service repo. SQL names replace hyphens with underscores.
-Before merging, an operator runs `make seed-tenant APP=billing` on the Postgres server. It creates
-these server-only `docker/.env` keys without displaying their values:
+After merging, an operator runs the Ansible Postgres playbook. It snapshots the descriptor and
+seeds these root-owned `/etc/uye-deploy/secrets/postgres-tenants.env` keys without displaying values:
 
 | Key | Role | Use |
 |---|---|---|
 | `TENANT_BILLING_OWNER_PASSWORD` | `billing_owner` | Schema migrations |
 | `TENANT_BILLING_APP_PASSWORD` | `billing_app` | Runtime queries |
 
-The hook creates `billing` within one poll after the server checkout sees the merge. The service
+The unprivileged tenant job creates `billing` within one executor cycle after the Ansible snapshot update. The service
 owner receives its two passwords through a secure operational channel and stores them in that
 service's own env or Compose secrets. Do not commit passwords or copy the superuser password into
 a service repo.
@@ -33,7 +33,7 @@ bound to `127.0.0.1` only. The owner runs migrations; the app role runs normal q
 role gets DML on tables and sequences created by the owner through default privileges, but it
 cannot change the schema. Neither role can connect to another tenant database.
 
-Run migrations in the service image's startup path, before the application starts. infra-runner
+Run migrations in the service image's startup path, before the application starts. the executor
 recreates a service with `docker compose up -d --no-deps <service>`, so a separate `depends_on`
 migration container will not run during an image update. Use migration locking and make schema
 changes compatible with the previous image during a restart.
@@ -52,7 +52,7 @@ another role will not inherit those grants.
 
 If migrations create another schema, grant `USAGE` on it to the app role; default table
 privileges do not grant schema usage. To hide one owner-created table, revoke its app grants in
-a migration. The infra-postgres hook does not restore grants on existing tables.
+a migration. The tenant job does not restore grants on existing tables.
 
 Request an extension or a new connection limit by editing the tenant `.conf`. Extensions are
 created only if missing; removing an extension from the file does not drop it. The cluster's
@@ -68,5 +68,5 @@ untouched. Copies are local to the server; there is no off-site copy or PITR.
 
 To retire a tenant, remove its descriptor first. That stops management but does not erase data.
 After confirming retirement, an operator manually drops the database and its two roles, then
-removes its password keys from the server's `docker/.env`. Old backups remain until retention
+removes its password keys from the Ansible-managed tenant secret file. Old backups remain until retention
 expires. Removing the descriptor or keys alone is never a deletion operation.

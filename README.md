@@ -1,98 +1,39 @@
 # infra-postgres
 
-Postgres 18 + pgvector for one shared cluster with a separate database per service. This repo
-owns database creation, roles, isolation, extensions, and local backups. Service schemas and
-migrations belong in their own repos; see [the tenant contract](docs/tenant-contract.md).
+Postgres 18 + pgvector in one cluster with a database per service. This repository owns tenant databases, roles, isolation, extensions and local backups. Service schemas and migrations stay in their service repositories; see [the tenant contract](docs/tenant-contract.md).
 
 ## Release path
 
-CI validates the stack and tenant boundary on PRs. On `main`, a self-hosted infra-runner job builds
-`postgres` and `pg-backup` with Buildah, pushes immutable SHA tags, and cosign-signs their digests.
-After both signatures verify, a promotion job points `latest` at the signed digests. The server's
-infra-runner deployer polls GHCR, verifies the exact `ci.yml@refs/heads/main` identity, then
-updates one Compose service at a time. No CI job has server deploy credentials.
+CI validates SQL, tenant isolation, backup/restore and configuration before building `postgres` and `pg-backup` images. It pushes SHA tags with OCI revision labels, signs their digests, verifies both signatures and only then promotes both digests to `latest`. CI has no server deployment credential.
 
-The Postgres plugin waits for authenticated health after an image update and applies tenant
-descriptors every poll. A failure makes the deployer's `/health` return 503. Backup has its own
-plugin, processed after Postgres. A protected `main` with mandatory CI checks is required because
-the server also pulls SQL, descriptors, and hook scripts directly from the checkout.
+The Ansible-installed executor at `/usr/local/libexec/uye-deploy` handles the pair as one release. It checks protected `main`, fast-forward history, SHA and latest tag agreement, exact cosign identity, image revision labels and both digests before starting either service. It uses fixed root-owned Compose manifests, checks health and runs an unprivileged tenant provision job without Docker access. A failed tenant blocks acceptance and is retried by the timer. A failed post-update health check restores the previous signed digest. The Dockerless poller only reports signatures; it cannot command deployment.
 
-## Secrets
+## Server secrets and tenant snapshots
 
-The server-only `docker/.env` is never committed. Ansible sets mode `0640` with a dedicated
-`infra-postgres-secrets` group so the capability-limited deployer can read it through its
-read-only mount. Ansible makes `docker/` setgid so secret rotation keeps the group. Local
-bootstrap starts with mode `0600`. The file contains a 64-character
-hex `POSTGRES_PASSWORD` plus two keys per tenant, for example:
+Production passwords live under `/etc/uye-deploy/secrets/`, owned by root. The tenant job has access only to `postgres-tenants.env`; the executor reads the separate Postgres superuser secret to supply a Compose file secret. Passwords do not appear in Docker argv, container environment or inspect output. Root-owned SQL and tenant descriptor snapshots live under `/etc/uye-deploy/postgres/`. Ansible copies them from its control machine; the executor never reads the server checkout.
 
-```dotenv
-POSTGRES_PASSWORD=<64 lowercase hex characters>
-TENANT_BILLING_OWNER_PASSWORD=<64 lowercase hex characters>
-TENANT_BILLING_APP_PASSWORD=<64 lowercase hex characters>
-```
+New tenant descriptors and SQL changes take effect after an Ansible run, then the next executor cycle. Seed secrets through the Ansible role. Updating the server checkout or running `make seed-tenant` there does not change the production snapshot. `docker/.env` and the local `make` commands remain for local development only.
 
-Docker Compose reads `POSTGRES_PASSWORD` from `.env` and supplies it as `/run/secrets/superuser_password`
-to Postgres and backup. The password does not appear in either container's environment. Standalone
-Compose secrets are files in containers, not encrypted Swarm secrets; the server and Docker API
-must be trusted. Tenant passwords are read by the provisioning hook and sent to a short-lived psql
-container through stdin, never through Docker command arguments or container configuration.
-
-Changing `.env` alone does **not** rotate the live Postgres password. Use `make rotate-superuser`
-on the server; it updates the database, `.env`, both containers, and takes a new backup. To rotate
-a tenant role, replace its key in `.env`, let the hook apply it, and update the service's own secret.
+Changing a password file alone does not rotate a live Postgres role. Coordinate rotation through Ansible and verify the service secret and the database role together. The local `make rotate-superuser` command is for the local Compose stack and is not the production procedure.
 
 ## First server setup
 
-1. Require CI on PRs to protected `main`. Merge the release and wait for both Buildah jobs and
-   signed-digest promotion. Make the resulting `postgres` and `pg-backup` GHCR packages public.
-2. From `infra-ansible`, run
-   `ansible-playbook -i inventory/hosts.yml playbooks/postgres.yml`. It checks both cosign
-   signatures before touching the runner, creates server-only passwords, grants the deployer
-   group read access to `.env`, preserves all existing overlays when registering Postgres,
-   checks `/health`, takes an initial backup, and installs the fast-forward-only checkout cron.
-3. Check `make status` and `make backups` from `/home/ghrunner/infra-postgres`. The Ansible
-   playbook fails if the deployer is unhealthy or no complete backup exists.
+1. Protect `main`, require CI, merge the release through the user and wait for both public GHCR packages and signed promotion.
+2. Complete `infra-ansible/playbooks/deployer-cutover.yml` for the existing services and verify the poller has no Docker API or server secrets.
+3. Run `infra-ansible/playbooks/postgres.yml`. It verifies the release pair before creating the stable `postgres-net` and named volumes, deploys both services, applies tenant snapshots and requires a complete initial backup.
+4. Verify authenticated health, tenant isolation, backup marker and a restore on a test database before declaring production ready.
 
-The deployer updates images, not the checkout. SQL and descriptor changes take effect after that
-cron and the next poll; Compose/plugin changes also require recreating the deployer or affected
-service. Image updates cause a brief Postgres restart; this is a single-node cluster.
+Do not use the historical playbook that registered Postgres in the old deployer. Do not run `make build` on the server: it creates unsigned images.
 
 ## Tenant operations
 
-Create a descriptor locally with `make new-tenant APP=billing EXTENSIONS="vector"`. Before merging
-it, run `make seed-tenant APP=billing` on the server. The command adds missing passwords to
-`docker/.env`, preserves existing ones, and prints no password values. Transfer the owner and app
-passwords into the service's own environment or Compose secrets. After the PR reaches the server,
-the hook creates the database and applies role grants. `make apply-tenants` runs it immediately.
-
-Removing a descriptor never deletes a database. Follow the manual decommission procedure in the
-tenant contract. Every cycle reapplies role passwords and the boundary, but it does not re-grant
-access to existing tables; a deliberate per-table `REVOKE` persists.
+Create a descriptor locally with `make new-tenant APP=billing EXTENSIONS="vector"`. The user merges it after CI; then rerun Ansible to copy the descriptor and seed its root-owned passwords. Share owner and app passwords through a secure operational channel. The executor reapplies tenant SQL every cycle and reports provision failure separately from Postgres health. Removing a descriptor never deletes a database or passwords. Local `make apply-tenants` still applies local development data.
 
 ## Backup and recovery
 
-`postgres-backup` runs on `BACKUP_CRON` (default 03:00 UTC) and keeps runs for `RETENTION_DAYS`
-(default 14). Each run contains `globals.sql.gz` and one custom-format dump per tenant database.
-Files are private and written through `.partial` names; a `complete` marker identifies a run with
-no failed dumps. Concurrent runs are rejected. Copies are on the local Docker volume only: loss
-of the host loses them; there is no PITR or automatic failover.
+`postgres-backup` runs at 03:00 UTC by default and retains local copies for 14 days. Each complete run has cluster globals and one custom-format dump per tenant. `.partial` files and a `complete` marker distinguish failed runs. The first Ansible deployment takes an immediate full backup. Local commands remain `make backup`, `make backups`, and `make restore DB=billing AT=latest`. Production restore is an operator action after backup and isolation checks.
 
-```bash
-make backup
-make backups
-make restore DB=billing AT=latest
-```
-
-Restore validates the database name, timestamp, and dump before terminating that database's
-connections. It uses one transaction and leaves other tenants untouched. Stop the owning service
-first. A server loss requires recreating secrets and roles, then restoring tenant dumps.
-
-## Development and checks
-
-`make build && make up` uses locally built, unsigned images. Never run `make build` on the server.
-For local tenant application after building, use
-`PSQL_IMAGE=ghcr.io/uye-ltd/postgres:latest make apply-tenants`; production defaults to the locally
-verified `:verified` tag.
+## Local checks
 
 ```bash
 docker compose -f docker/docker-compose.yml config --quiet
@@ -100,10 +41,8 @@ tests/config.sh
 tests/apply-tenants.sh
 tests/tenant-isolation.sh
 tests/backup-restore.sh
-tests/compose-secret.sh  # requires Docker; exercises infra-runner's socket proxy
-tests/promote-images.sh # checks signed-candidate promotion failure paths
+tests/compose-secret.sh
+tests/promote-images.sh
 ```
 
-The SQL tests need a throwaway pgvector/Postgres cluster and the documented PG* and role password
-variables; CI supplies one. Docker Compose validation works without a `.env` file. Docker API
-access is required for container tests.
+CI supplies the disposable pgvector cluster for SQL tests. `tests/compose-secret.sh` needs a local Docker daemon and validates Compose secrets, provision, backup and restore without the retired deployer proxy.

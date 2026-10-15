@@ -1,24 +1,4 @@
-# Overlay for infra-runner's deployer service.
-#
-# Mounts the infra-postgres workspace and both plugin descriptors into the deployer container so:
-#   - run_plugins() can find and process the postgres and pg-backup descriptors
-#   - docker compose can update those services in-place
-#   - the apply-tenants.sh post-deploy hook is reachable at /workspace-postgres/scripts/
-#
-# Activate by APPENDING to infra-runner's existing .env COMPOSE_FILE value. Preserve any
-# overlays already listed there; replacing the value unregisters their plugins.
-#
-# Prerequisites (also in infra-runner's .env):
-#   POSTGRES_COMPOSE_DIR=/home/ghrunner/infra-postgres
-#   POSTGRES_NET=postgres-net
-# The server-only docker/.env holds passwords and is read from the read-only checkout mount.
-services:
-  deployer:
-    # The deployer drops all capabilities, including DAC_OVERRIDE. Give it read access to
-    # docker/.env through its dedicated host group.
-    group_add:
-      - ${POSTGRES_SECRETS_GID:?set to the numeric infra-postgres-secrets group ID}
-    volumes:
-      - ${POSTGRES_COMPOSE_DIR}:/workspace-postgres:ro
-      - ${POSTGRES_COMPOSE_DIR}/deploy/postgres.plugin:/plugins/00-postgres.plugin:ro
-      - ${POSTGRES_COMPOSE_DIR}/deploy/pg-backup.plugin:/plugins/10-pg-backup.plugin:ro
+# Retired: release management is owned by infra-ansible/roles/uye_deploy.
+# This overlay is intentionally inert so stale COMPOSE_FILE entries cannot restore
+# poller secret mounts or Docker API access.
+services: {}

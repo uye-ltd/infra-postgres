@@ -128,6 +128,7 @@ jobs:
           buildah build \
             --file ${{ matrix.context }}/Dockerfile \
             --tag "${IMAGE}:${{ github.sha }}" \
+            --label "org.opencontainers.image.revision=${GITHUB_SHA}" \
             --isolation=chroot \
             ${{ matrix.context }}
           buildah push --digestfile /tmp/digest.txt "${IMAGE}:${{ github.sha }}"
@@ -137,7 +138,7 @@ jobs:
         # Signed by digest, not tag: a tag can be moved, a digest cannot. The deployer verifies
         # against this workflow's OIDC identity, so POSTGRES_CERT_IDENTITY ends in ci.yml.
         run: |
-          cosign sign --yes \
+          cosign sign --yes --new-bundle-format=false --use-signing-config=false \
             "ghcr.io/uye-ltd/${{ matrix.image }}@${{ steps.build.outputs.digest }}"
 
   promote:
@@ -154,7 +155,7 @@ jobs:
           persist-credentials: false
       - uses: sigstore/cosign-installer@cad07c2e89fa2edd6e2d7bab4c1aa38e53f76003  # v4.1.1
         with:
-          cosign-release: 'v2.2.4'
+          cosign-release: 'v2.6.5'
       - uses: docker/login-action@4907a6ddec9925e35a0a9e82d7399ccc52663121  # v4.1.0
         with:
           registry: ghcr.io
