@@ -103,6 +103,7 @@ tests/apply-tenants.sh                           # twice for idempotence
 tests/tenant-isolation.sh                        # owner/app grants and isolation
 tests/backup-restore.sh                          # cron PATH and single-db round-trip
 tests/compose-secret.sh                          # Docker proxy, secret and hook integration
+tests/promote-images.sh                         # signed candidates before latest promotion
 ```
 
 Shellcheck covers `scripts/*.sh`, `scripts/lib/*.sh`, `tests/*.sh`, and Docker entrypoints.

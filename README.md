@@ -108,6 +108,7 @@ tests/apply-tenants.sh
 tests/tenant-isolation.sh
 tests/backup-restore.sh
 tests/compose-secret.sh  # requires Docker; exercises infra-runner's socket proxy
+tests/promote-images.sh # checks signed-candidate promotion failure paths
 ```
 
 The SQL tests need a throwaway pgvector/Postgres cluster and the documented PG* and role password

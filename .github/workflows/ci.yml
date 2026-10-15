@@ -52,6 +52,9 @@ jobs:
       - name: Validate secrets and descriptors
         run: tests/config.sh
 
+      - name: Check signed image promotion rules
+        run: tests/promote-images.sh
+
       - name: Apply every tenant twice against a real cluster
         # Not a lint: this actually executes postgres/tenant.sql, which is the only way to catch the
         # \gexec and "CREATE DATABASE cannot run inside a transaction" traps. Runs twice, because the
