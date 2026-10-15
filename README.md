@@ -42,7 +42,8 @@ a tenant role, replace its key in `.env`, let the hook apply it, and update the 
 
 1. Make the `postgres` and `pg-backup` GHCR packages public. Require CI on PRs to protected `main`.
 2. As `ghrunner`, run `bash scripts/bootstrap.sh` from a trusted checkout, or set `INSTALL_DIR`
-   when preparing another path. It clones or fast-forwards the repo and creates `docker/.env`.
+   when preparing another path. It clones or fast-forwards the repo, creates `docker/.env`, and
+   generates missing passwords for descriptors already in the checkout.
 3. In `infra-runner/.env`, **append** `../infra-postgres/deploy/docker-compose.infra-runner.yml`
    to the existing `COMPOSE_FILE`. Keep any other overlays already listed. Set:
 

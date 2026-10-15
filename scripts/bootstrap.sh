@@ -20,18 +20,33 @@ cd "$install_dir"
 umask 077
 if [ ! -f docker/.env ]; then
   password="$(openssl rand -hex 32)"
+  tmp="$(mktemp docker/.env.XXXXXX)"
+  trap 'rm -f "$tmp"' EXIT
   while IFS= read -r line || [ -n "$line" ]; do
     if [[ "$line" == POSTGRES_PASSWORD= ]]; then
       printf 'POSTGRES_PASSWORD=%s\n' "$password"
     else
       printf '%s\n' "$line"
     fi
-  done < docker/.env.example > docker/.env
+  done < docker/.env.example > "$tmp"
+  chmod 0600 "$tmp"
+  mv "$tmp" docker/.env
+  trap - EXIT
 fi
 chmod 0600 docker/.env
 # shellcheck source=scripts/lib/secrets.sh
 . scripts/lib/secrets.sh
 load_passwords docker/.env POSTGRES_PASSWORD
+
+# A fresh server may be installed after tenants were already merged. Seed their missing
+# passwords before the deployer sees the checkout; existing keys remain unchanged.
+# shellcheck source=scripts/lib/tenants.sh
+. scripts/lib/tenants.sh
+shopt -s nullglob
+for conf in postgres/tenants/*.conf; do
+  tenant_load "$conf"
+  scripts/seed-tenant.sh "$TENANT_APP"
+done
 docker compose -f docker/docker-compose.yml config --quiet
 
 cat <<EOF

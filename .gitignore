@@ -1,4 +1,4 @@
-# Local environment — holds the Vault AppRole credentials on the server.
+# Local environment — holds server-only database passwords.
 .env
 docker/.env
 

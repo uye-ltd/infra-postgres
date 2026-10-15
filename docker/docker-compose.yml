@@ -30,7 +30,7 @@ services:
         gid: "999"
         mode: 0400
     healthcheck:
-      test: ["CMD-SHELL", "PGPASSWORD=$$(cat /run/secrets/superuser_password) psql -X -q -At -h 127.0.0.1 -U $${POSTGRES_USER:-postgres} -d $${POSTGRES_DB:-postgres} -c 'SELECT 1' | grep -qx 1"]
+      test: ["CMD-SHELL", "password=$$(cat /run/secrets/superuser_password) && result=$$(PGPASSWORD=$$password psql -X -q -At -h 127.0.0.1 -U $${POSTGRES_USER:-postgres} -d $${POSTGRES_DB:-postgres} -c 'SELECT 1') && [ \"$$result\" = 1 ]"]
       interval: 15s
       timeout: 5s
       retries: 5
