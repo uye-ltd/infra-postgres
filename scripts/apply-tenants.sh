@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Provision every tenant from the protected server checkout on every deployer cycle.
+# Provision every tenant against the local Compose stack (local development equivalent of the
+# Ansible executor's tenant job).
 # Passwords come from docker/.env, are never passed in Docker argv or container configuration.
 set -euo pipefail
 
 : "${POSTGRES_COMPOSE_DIR:?POSTGRES_COMPOSE_DIR is the host checkout path}"
 POSTGRES_NET="${POSTGRES_NET:-postgres-net}"
-PSQL_IMAGE="${PSQL_IMAGE:-ghcr.io/${GITHUB_ORG:-uye-ltd}/postgres:verified}"
+PSQL_IMAGE="${PSQL_IMAGE:-ghcr.io/${GITHUB_ORG:-uye-ltd}/postgres:latest}"
 SUPERUSER="${POSTGRES_USER:-postgres}"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 TENANTS_DIR="$ROOT/postgres/tenants"
@@ -29,7 +30,7 @@ done
 load_passwords "$ROOT/docker/.env" "${keys[@]}"
 
 # Send three passwords through stdin. Docker inspect sees neither password nor a secret env var.
-# The image is the local tag created only after signature verification by infra-runner.
+# PSQL_IMAGE defaults to the latest image; override it for a locally built one.
 run_psql() {
   local owner_password="$1" app_password="$2"
   shift 2

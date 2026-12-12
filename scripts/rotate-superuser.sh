@@ -14,14 +14,6 @@ superuser="$(sed -n 's/^POSTGRES_USER=//p' "$env_file")"
 superuser="${superuser:-postgres}"
 [[ "$superuser" =~ ^[a-z_][a-z0-9_]*$ ]] || { echo 'invalid POSTGRES_USER' >&2; exit 1; }
 
-# A manual recreate must use the images already verified by infra-runner.
-for image in postgres pg-backup; do
-  ref="ghcr.io/uye-ltd/$image"
-  latest="$(docker image inspect "$ref:latest" --format '{{.Id}}')"
-  verified="$(docker image inspect "$ref:verified" --format '{{.Id}}')"
-  [ "$latest" = "$verified" ] || { echo "$ref:latest is not the verified image" >&2; exit 1; }
-done
-
 new_password="$(openssl rand -hex 32)"
 umask 077
 tmp="$(mktemp "${env_file}.XXXXXX")"

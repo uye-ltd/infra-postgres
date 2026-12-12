@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Apply postgres/tenant.sql for two synthetic tenants plus every real postgres/tenants/*.conf,
-# TWICE. The deployer re-applies tenants on every poll cycle, so the second pass is what proves
+# TWICE. The executor re-applies tenants on every cycle, so the second pass is what proves
 # idempotence.
 #
 #   ci-alpha  EXTENSIONS="vector"   used by tenant-isolation.sh and backup-restore.sh

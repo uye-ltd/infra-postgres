@@ -10,7 +10,7 @@ down:
 	$(COMPOSE) down
 
 # Local first-run only. On the server the signed GHCR images are pulled instead — a local build
-# would be unsigned yet carry the same tag, defeating the deployer's signature check.
+# would be unsigned yet carry the same tag, defeating the executor's signature check.
 build:
 	$(COMPOSE) build --pull
 
@@ -46,8 +46,8 @@ tenants:
 	          pg_size_pretty(pg_database_size(d.datname)) AS size \
 	     FROM pg_database d WHERE NOT d.datistemplate AND d.datname <> 'postgres' ORDER BY 1"
 
-# Provision postgres/tenants/*.conf into the cluster. The deployer does this every poll cycle on
-# the server; this target is the manual equivalent for local work and for a same-minute rollout.
+# Provision postgres/tenants/*.conf into the cluster. The Ansible executor does this every cycle on
+# the server; this target is the manual equivalent for local work.
 apply-tenants:
 	POSTGRES_COMPOSE_DIR=$(CURDIR) ./scripts/apply-tenants.sh
 

@@ -2,10 +2,9 @@
 #
 # Based on the same Postgres major as the server: pg_dumpall refuses to dump a server newer than
 # itself, so these two versions must be bumped together. The alpine variant brings busybox crond
-# along for free, which keeps the image free of any download step — worth caring about, since the
-# self-hosted runner's egress is restricted to DNS and HTTPS.
+# along for free, which keeps the image free of any download step.
 #
-# Fully-qualified FROM: Buildah will not resolve short names.
+# Fully-qualified FROM: the base image never depends on short-name resolution.
 FROM docker.io/postgres:18-alpine
 
 LABEL org.opencontainers.image.source="https://github.com/uye-ltd/infra-postgres" \
