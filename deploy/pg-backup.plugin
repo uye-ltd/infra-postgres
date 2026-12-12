@@ -1,2 +1,0 @@
-# Retired. The Dockerless poller never loads plugin descriptors.
-# Managed releases are allowlisted in infra-ansible/roles/uye_deploy.

@@ -12,7 +12,7 @@ CI validates SQL, isolation and backup/restore, builds `postgres` and `pg-backup
 
 Production deployment is owned by `infra-ansible/roles/uye_deploy`, which copies root-owned SQL/descriptors from the Ansible control machine. The executor verifies both images as one release, deploys fixed Compose services, checks health and invokes an unprivileged host `psql` job for tenant provisioning. No Docker API, plugin descriptor, generic hook or server checkout is involved in tenant provision. A failure blocks release acceptance and is observable in executor status. A failed post-update health check restores the previous signed digest.
 
-`deploy/*.plugin` and `deploy/docker-compose.infra-runner.yml` are retired and inert. Never restore the old overlay, secret group on the poller, or checkout mounts. `playbooks/postgres.yml` must be the new Ansible executor path; never register Postgres with the old deployer.
+`playbooks/postgres.yml` must be the Ansible executor path; never register Postgres with the old deployer.
 
 ## Secrets and local commands
 
@@ -60,8 +60,8 @@ tests/promote-images.sh                         # signed candidates before lates
 ```
 
 Shellcheck covers `scripts/*.sh`, `scripts/lib/*.sh`, `tests/*.sh`, and Docker entrypoints.
-Buildah requires fully-qualified `FROM`, `--isolation=chroot`, and a configured storage
-`runRoot` on the self-hosted runner. Never run `make build` on the server: it would create unsigned
-unsigned images under production-style tags. The server's first start goes through signature verification.
-Local development may use `make build && make up`; use
-`PSQL_IMAGE=ghcr.io/uye-ltd/postgres:latest make apply-tenants` for a locally built image.
+CI builds on GitHub-hosted runners with docker buildx and `provenance: false`, `sbom: false`
+(promotion needs a single manifest, not an index); keep `FROM` fully qualified. Never run
+`make build` on the server: it would create unsigned images under production-style tags. The
+server's first start goes through signature verification. Local development may use
+`make build && make up`.

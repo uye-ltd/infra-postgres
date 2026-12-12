@@ -39,7 +39,7 @@ POSTGRES_ENV_FILE="$tmp/seed.env" "$root/scripts/seed-tenant.sh" ci-beta >/dev/n
 chmod 0644 "$tmp/seed.env"
 if load_passwords "$tmp/seed.env" POSTGRES_PASSWORD 2>/dev/null; then exit 1; fi
 
-# These are deployment boundaries: Compose runs inside infra-runner, and only the deployer
+# These are deployment boundaries: Compose is run by the Ansible executor, and only the executor
 # may pull/tag an image after cosign verification. `config` needs no Docker daemon.
 docker compose --env-file /dev/null -f "$root/docker/docker-compose.yml" config --format json |
   python3 -c '

@@ -1,4 +1,0 @@
-# Retired: release management is owned by infra-ansible/roles/uye_deploy.
-# This overlay is intentionally inert so stale COMPOSE_FILE entries cannot restore
-# poller secret mounts or Docker API access.
-services: {}

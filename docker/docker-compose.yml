@@ -1,6 +1,6 @@
 name: infra-postgres
 
-# The deployer runs Compose inside its own container. Services use no host bind mounts.
+# The Ansible executor runs Compose with root-owned manifests. Services use no host bind mounts.
 # Compose copies this environment-sourced secret into each service via the Docker API.
 secrets:
   superuser_password:

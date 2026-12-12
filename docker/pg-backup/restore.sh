@@ -5,7 +5,7 @@
 # From the host, use `make restore DB=<db> [AT=<timestamp>]`, which confirms first.
 #
 # The database is not dropped. pg_restore --clean replaces its contents inside a single
-# transaction, so the restore is all-or-nothing, and the deployer's apply-tenants hook can never
+# transaction, so the restore is all-or-nothing, and the executor's tenant provision job can never
 # race it by re-creating an empty database in a gap. Roles are not touched: they are provisioned
 # from postgres/tenants/ and the server-only .env, not from the dump.
 set -eu
