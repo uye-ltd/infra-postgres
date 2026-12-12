@@ -18,6 +18,12 @@ cleanup() {
 trap cleanup EXIT
 printf 'POSTGRES_PASSWORD=%s\nTENANT_CI_ALPHA_OWNER_PASSWORD=%064d\nTENANT_CI_ALPHA_APP_PASSWORD=%064d\n' \
   "$POSTGRES_PASSWORD" 2 3 > "$root/docker/.env"
+# Committed tenants are provisioned too, so each needs throwaway passwords.
+for conf in "$root"/postgres/tenants/*.conf; do
+  [ -e "$conf" ] || continue
+  key="$(basename "$conf" .conf | tr 'a-z-' 'A-Z_')"
+  printf 'TENANT_%s_OWNER_PASSWORD=%064d\nTENANT_%s_APP_PASSWORD=%064d\n' "$key" 4 "$key" 5 >> "$root/docker/.env"
+done
 chmod 0600 "$root/docker/.env"
 printf 'EXTENSIONS="vector"\nCONNECTION_LIMIT=5\n' > "$root/postgres/tenants/ci-alpha.conf"
 
