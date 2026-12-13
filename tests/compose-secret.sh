@@ -12,9 +12,9 @@ cleanup() {
   rm -f "$root/docker/.env" "$root/postgres/tenants/ci-alpha.conf"
   "${compose[@]}" down -v --remove-orphans >/dev/null 2>&1 || true
 }
-[ ! -e "$root/docker/.env" ] && [ ! -e "$root/postgres/tenants/ci-alpha.conf" ] || {
+if [ -e "$root/docker/.env" ] || [ -e "$root/postgres/tenants/ci-alpha.conf" ]; then
   echo 'integration test refuses to overwrite local secrets or tenants' >&2; exit 1;
-}
+fi
 trap cleanup EXIT
 printf 'POSTGRES_PASSWORD=%s\nTENANT_CI_ALPHA_OWNER_PASSWORD=%064d\nTENANT_CI_ALPHA_APP_PASSWORD=%064d\n' \
   "$POSTGRES_PASSWORD" 2 3 > "$root/docker/.env"

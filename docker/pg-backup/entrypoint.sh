@@ -12,9 +12,9 @@ RETENTION_DAYS="${RETENTION_DAYS:-14}"
 BACKUP_ON_START="${BACKUP_ON_START:-0}"
 
 case "$RETENTION_DAYS" in ''|*[!0-9]*) echo 'RETENTION_DAYS must be an integer' >&2; exit 1;; esac
-[ "$RETENTION_DAYS" -ge 1 ] && [ "$RETENTION_DAYS" -le 3650 ] || {
+if [ "$RETENTION_DAYS" -lt 1 ] || [ "$RETENTION_DAYS" -gt 3650 ]; then
   echo 'RETENTION_DAYS must be between 1 and 3650' >&2; exit 1;
-}
+fi
 case "$BACKUP_ON_START" in 0|1) ;; *) echo 'BACKUP_ON_START must be 0 or 1' >&2; exit 1;; esac
 echo "$BACKUP_CRON" | grep -Eq '^([0-9*/,-]+[[:space:]]+){4}[0-9*/,-]+$' || {
   echo 'BACKUP_CRON must be a five-field cron expression' >&2; exit 1;

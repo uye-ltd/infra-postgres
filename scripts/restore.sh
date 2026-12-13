@@ -14,9 +14,9 @@ set -euo pipefail
 DB="${1:-}"
 AT="${2:-latest}"
 [ -n "$DB" ] || { echo "Usage: $0 <db> [<timestamp>|latest]   (see: make backups)"; exit 1; }
-[[ "$DB" =~ ^[a-z][a-z0-9_]*$ ]] && [[ "$DB" != postgres ]] || {
+if [[ ! "$DB" =~ ^[a-z][a-z0-9_]*$ ]] || [[ "$DB" == postgres ]]; then
   echo 'DB must be a tenant database name' >&2; exit 1;
-}
+fi
 [[ "$AT" == latest || "$AT" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] || {
   echo 'AT must be latest or a UTC backup timestamp' >&2; exit 1;
 }
