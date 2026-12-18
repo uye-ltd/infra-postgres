@@ -29,8 +29,9 @@ database/roles use snake_case. Every tenant runs through `postgres/tenant.sql` o
   it would undo deliberate per-table `REVOKE` statements.
 - Role/database creation uses psql `\gexec` because `CREATE DATABASE` cannot run in a transaction.
   Passwords are read with `\getenv`, not passed through `psql -v`.
-- `REVOKE ALL ON DATABASE <db> FROM PUBLIC` enforces cross-tenant isolation. Any tenant can still
-  connect to the stock `postgres` maintenance database unless it is separately restricted.
+- `REVOKE ALL ON DATABASE <db> FROM PUBLIC` enforces cross-tenant isolation. The template also revokes
+  PUBLIC `CONNECT` on `postgres` and `template1`, so tenant roles cannot reach them; superusers can.
+  Password statements first disable statement logging for the session so passwords never reach the log.
 - Extension creation is conditional. Removing a descriptor or extension name never drops data.
 
 Ownership rules, for every application:

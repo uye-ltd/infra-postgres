@@ -49,6 +49,13 @@ SELECT format('CREATE ROLE %I LOGIN', :'owner')
 SELECT format('CREATE ROLE %I LOGIN', :'app')
  WHERE NOT EXISTS (SELECT FROM pg_roles WHERE rolname = :'app')\gexec
 
+-- Keep the passwords out of the server log: a failing statement is logged with its text, and so
+-- is a slow one (log_min_duration_statement), cleartext password included. Session-local; needs
+-- the superuser this job connects as.
+SET log_min_duration_statement = -1;
+SET log_min_error_statement = panic;
+SET log_statement = 'none';
+
 -- Unconditional, so rotating a password in the Ansible-managed secret file propagates on the next cycle. The attribute list
 -- also pins the roles down should anyone have widened them by hand.
 ALTER ROLE :"owner" WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS
@@ -61,12 +68,16 @@ SELECT format('CREATE DATABASE %I OWNER %I', :'db', :'owner')
 
 ALTER DATABASE :"db" OWNER TO :"owner";
 -- Per-database, so one runaway tenant cannot eat the whole max_connections budget. Superuser
--- connections (backups, this hook) are exempt.
+-- connections (backups, the tenant job) are exempt.
 ALTER DATABASE :"db" CONNECTION LIMIT :connection_limit;
 
 -- Keep every other tenant out. The owner keeps its rights by virtue of owning the database.
 REVOKE ALL ON DATABASE :"db" FROM PUBLIC;
 GRANT CONNECT, TEMPORARY ON DATABASE :"db" TO :"app";
+-- The stock maintenance databases grant CONNECT to PUBLIC too; close that for tenants. Superusers
+-- are unaffected. Re-revoking is a no-op.
+REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;
+REVOKE CONNECT ON DATABASE template1 FROM PUBLIC;
 
 -- Everything below is per-database, so it has to happen inside the tenant's database.
 -- \connect reuses PGPASSWORD from the environment.
