@@ -33,6 +33,17 @@ database/roles use snake_case. Every tenant runs through `postgres/tenant.sql` o
   connect to the stock `postgres` maintenance database unless it is separately restricted.
 - Extension creation is conditional. Removing a descriptor or extension name never drops data.
 
+Ownership rules, for every application:
+
+- **Own roles.** Each application has at least one database role of its own. Never share a role
+  or its password between applications, including for read-only access.
+- **Single writer.** Each application has at least one database or schema dedicated to its
+  writes. Every entity (table, sequence, etc.) has exactly one writing application; any number of
+  applications may read it. Never grant another application's role write or DDL privileges.
+
+The template satisfies both with one database and an owner/app role pair per tenant. The two
+roles belong to the same application, so they count as one writer.
+
 ## Backup and restore
 
 `postgres-backup` uses busybox `crond`. `entrypoint.sh` freezes PATH/settings into
