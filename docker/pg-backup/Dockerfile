@@ -5,7 +5,8 @@
 # along for free, which keeps the image free of any download step.
 #
 # Fully-qualified FROM: the base image never depends on short-name resolution.
-FROM docker.io/postgres:18-alpine
+# Dependabot moves the digest (tag kept for readability; major bumps are manual).
+FROM docker.io/postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
 
 LABEL org.opencontainers.image.source="https://github.com/uye-ltd/infra-postgres" \
       org.opencontainers.image.title="uye-pg-backup" \
