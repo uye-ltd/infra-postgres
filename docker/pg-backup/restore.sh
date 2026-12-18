@@ -7,7 +7,8 @@
 # The database is not dropped. pg_restore --clean replaces its contents inside a single
 # transaction, so the restore is all-or-nothing, and the executor's tenant provision job can never
 # race it by re-creating an empty database in a gap. Roles are not touched: they are provisioned
-# from postgres/tenants/ and the server-only .env, not from the dump.
+# from postgres/tenants/ and the tenant password file (managed by Ansible in
+# production, docker/.env locally), not from the dump.
 set -eu
 
 # shellcheck disable=SC1091  # written by entrypoint.sh at container start
@@ -54,7 +55,7 @@ pg_restore --list "$file" >/dev/null || { log 'ERROR: dump is unreadable'; exit 
 
 exists="$(echo "SELECT 1 FROM pg_database WHERE datname = :'db'" | psql -X -At -v db="$db" -d postgres)"
 [ "$exists" = "1" ] || {
-  log "ERROR: database ${db} does not exist. Let the apply-tenants hook provision it first."
+  log "ERROR: database ${db} does not exist. Let the tenant provision job create it first."
   exit 1
 }
 

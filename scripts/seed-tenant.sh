@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Run on the server before merging a tenant descriptor. Passwords stay in docker/.env.
+# Local development only: seed tenant passwords into the local docker/.env. Production passwords
+# are seeded by Ansible (infra-ansible playbooks/postgres.yml) after the descriptor is merged.
 set -euo pipefail
 
 app="${1:-}"

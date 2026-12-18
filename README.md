@@ -14,7 +14,7 @@ Production passwords live under `/etc/uye-deploy/secrets/`, owned by root. The t
 
 New tenant descriptors and SQL changes take effect after an Ansible run, then the next executor cycle. Seed secrets through the Ansible role. Updating the server checkout or running `make seed-tenant` there does not change the production snapshot. `docker/.env` and the local `make` commands remain for local development only.
 
-Changing a password file alone does not rotate a live Postgres role. Coordinate rotation through Ansible and verify the service secret and the database role together. The local `make rotate-superuser` command is for the local Compose stack and is not the production procedure.
+Changing the superuser password file alone does not rotate the live role. Tenant role passwords are reapplied by `tenant.sql` from the secret file on every executor cycle, so changing one there takes effect on the next cycle and breaks the service until its own secret is updated. Coordinate rotation through Ansible and verify the service secret and the database role together. The local `make rotate-superuser` command is for the local Compose stack and is not the production procedure.
 
 ## First server setup
 

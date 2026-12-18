@@ -11,7 +11,7 @@
 
 TENANT_DEFAULT_CONNECTION_LIMIT=20
 
-# tenant_secret_key <app> <owner|app> — server docker/.env key for one role.
+# tenant_secret_key <app> <owner|app> — local docker/.env key for one role.
 tenant_secret_key() {
   local app="${1//-/_}"
   printf 'TENANT_%s_%s_PASSWORD\n' "${app^^}" "${2^^}"
