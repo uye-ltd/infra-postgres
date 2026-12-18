@@ -70,17 +70,20 @@ for db in $dbs; do
   fi
 done
 
-log "pruning runs older than ${RETENTION_DAYS} days"
-find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -mmin "+$((RETENTION_DAYS * 1440))" -print -exec rm -rf {} \;
-# Cluster-wide dumps from before the per-database layout. Remove once they have all aged out.
-find "$BACKUP_DIR" -maxdepth 1 -type f -name '*.sql.gz' -mmin "+$((RETENTION_DAYS * 1440))" -print -delete
-# Sweep up .partial files abandoned by an earlier crash.
+# Sweep up .partial files abandoned by an earlier crash. Safe on a failed run too: this run's own
+# partials were already removed above.
 find "$BACKUP_DIR" -type f -name '*.partial' -mtime +1 -print -delete
 
 if [ "$failed" -ne 0 ]; then
-  log "ERROR: backup run ${timestamp} is incomplete"
+  # Never prune after a failure: a database that keeps failing must not age out its last good copy.
+  log "ERROR: backup run ${timestamp} is incomplete; pruning skipped"
   exit 1
 fi
 printf '%s\n' "$timestamp" > "${dir}/complete.partial"
 mv "${dir}/complete.partial" "${dir}/complete"
+
+log "pruning runs older than ${RETENTION_DAYS} days"
+find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type d -mmin "+$((RETENTION_DAYS * 1440))" -print -exec rm -rf {} \;
+# Cluster-wide dumps from before the per-database layout. Remove once they have all aged out.
+find "$BACKUP_DIR" -maxdepth 1 -type f -name '*.sql.gz' -mmin "+$((RETENTION_DAYS * 1440))" -print -delete
 log "done"
