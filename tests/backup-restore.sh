@@ -63,4 +63,31 @@ got="$(PGUSER=ci_alpha_app PGPASSWORD="${APP_PASSWORD:?APP_PASSWORD is required}
 got="$(sql ci_beta "SELECT count(*) FROM marker WHERE v = 'beta-after'")"
 [ "$got" = "1" ] || { echo "FAIL restoring ci_alpha touched ci_beta"; exit 1; }
 
+# Retention: a failed run must keep expired runs (else a persistently failing database eventually
+# loses its last good copy); a successful run prunes them. A pg_dump shim inside the container
+# fails for ci_beta only. Runs are named by 1 s timestamps, so sleep between them.
+echo "--- retention: failed run keeps expired runs, successful run prunes them"
+sleep 1
+# shellcheck disable=SC2016 # Expanded inside the container.
+backup_container sh -c '
+  mkdir -p /backups/20000101T000000Z /shim
+  touch -d "2000-01-01 00:00:00" /backups/20000101T000000Z
+  cat > /shim/pg_dump <<"SHIM"
+#!/bin/sh
+case "$*" in *--dbname=ci_beta*) echo "shim: forced failure" >&2; exit 1;; esac
+exec /usr/local/bin/pg_dump "$@"
+SHIM
+  chmod +x /shim/pg_dump
+  sed -i "s|^PATH=.|&/shim:|" /etc/backup.env
+  if env -i /bin/sh /backup.sh; then echo "FAIL: run with a failing dump exited 0"; exit 1; fi
+  [ -d /backups/20000101T000000Z ] || { echo "FAIL: failed run pruned an expired run"; exit 1; }
+  last="$(ls -d /backups/2* | tail -n 1)"
+  [ ! -e "$last/complete" ] || { echo "FAIL: failed run wrote a complete marker"; exit 1; }
+  [ -s "$last/ci_alpha.dump" ] && [ ! -e "$last/ci_beta.dump" ] || { echo "FAIL: shim did not isolate ci_beta"; exit 1; }
+'
+sleep 1
+backup_container env -i /bin/sh /backup.sh
+backup_container sh -c '[ ! -e /backups/20000101T000000Z ]' || { echo "FAIL: successful run did not prune the expired run"; exit 1; }
+echo "retention ok"
+
 echo "backup and single-tenant restore round-trip ok"

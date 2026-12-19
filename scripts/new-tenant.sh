@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Create only the non-secret tenant descriptor. Seed passwords on the server before merge.
+# Create only the non-secret tenant descriptor. In production, Ansible seeds the passwords
+# (infra-ansible playbooks/postgres.yml) after the descriptor is merged.
 set -euo pipefail
 
 app="${1:-}"
@@ -22,4 +23,4 @@ EXTENSIONS="$extensions"
 CONNECTION_LIMIT=$TENANT_DEFAULT_CONNECTION_LIMIT
 EOF
 tenant_load "$conf"
-echo "Created $conf. Run 'make seed-tenant APP=$app' on the server before merging."
+echo "Created $conf. Merge it after CI, then rerun the Ansible postgres playbook, which seeds the passwords. 'make seed-tenant APP=$app' is for local development only."

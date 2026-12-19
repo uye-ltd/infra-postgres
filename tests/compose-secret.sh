@@ -42,8 +42,27 @@ fi
   'PGPASSWORD=$(cat /run/secrets/superuser_password) psql -X -At -h 127.0.0.1 -U postgres -d postgres -c "SELECT 1"' \
   | grep -qx 1
 export PSQL_IMAGE=ghcr.io/uye-ltd/postgres:ci POSTGRES_COMPOSE_DIR="$root"
+# Most verbose statement logging, so a leaking password statement would certainly be logged.
+"${compose[@]}" exec -T postgres psql -X -q -U postgres -d postgres \
+  -c "ALTER SYSTEM SET log_statement = 'all'" \
+  -c "ALTER SYSTEM SET log_min_duration_statement = 0" \
+  -c "SELECT pg_reload_conf()" >/dev/null
+sleep 1
+"${compose[@]}" exec -T postgres psql -X -q -U postgres -d postgres \
+  -c "SELECT 'password-log-control-marker'" >/dev/null
 "$root/scripts/apply-tenants.sh"
 "$root/scripts/apply-tenants.sh"
+# Capture first: grep -q in a pipeline closes early and trips pipefail.
+pglog="$("${compose[@]}" logs --no-color postgres 2>&1)"
+# Positive control: logging is really on.
+if ! grep -F 'password-log-control-marker' <<<"$pglog" >/dev/null; then
+  echo 'statement logging not active: control marker missing from Postgres log' >&2; exit 1
+fi
+for pw in "$(printf '%064d' 2)" "$(printf '%064d' 3)" "$(printf '%064d' 4)" "$(printf '%064d' 5)" "$POSTGRES_PASSWORD"; do
+  if grep -F "$pw" <<<"$pglog" >/dev/null; then
+    echo 'a role password reached the Postgres log' >&2; exit 1
+  fi
+done
 "${compose[@]}" exec -T postgres psql -X -At -U postgres -d postgres \
   -c "SELECT 1 FROM pg_database WHERE datname='ci_alpha'" | grep -qx 1
 "${compose[@]}" exec -T postgres psql -X -U postgres -d ci_alpha \

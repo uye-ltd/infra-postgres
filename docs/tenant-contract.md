@@ -4,6 +4,27 @@ infra-postgres owns one Postgres 18 + pgvector cluster. Each service owns its da
 migrations, data, application deploy, and connection settings. This repo owns the database's
 existence, two roles, passwords, isolation, extensions, connection limit, and local backup.
 
+## Ownership rules
+
+- **Own roles.** Each application has at least one database role of its own. Never share a role
+  or its password between applications, including for read-only access.
+- **Single writer.** Each application has at least one database or schema dedicated to its
+  writes. Every entity (table, sequence, etc.) has exactly one writing application; any number of
+  applications may read it. The owner and app roles of one tenant count as one writer.
+
+Cross-tenant access is closed by default. To admit a reader, the writing service grants read
+access to the reader's own role in a migration run as the owner. The reader must already be
+provisioned as a tenant. For example, to let `reports` read one table in `billing`:
+
+```sql
+GRANT CONNECT ON DATABASE billing TO reports_app;
+GRANT USAGE ON SCHEMA public TO reports_app;
+GRANT SELECT ON invoices TO reports_app;
+```
+
+Never grant another application's role write or DDL privileges. To change another application's
+data, call that application instead of writing to its tables.
+
 ## Request a database
 
 Create a PR containing `postgres/tenants/<app>.conf`, generated with:
@@ -31,7 +52,8 @@ a service repo.
 Join the shared `postgres-net` network and connect to `postgres:5432/billing`. The host port is
 bound to `127.0.0.1` only. The owner runs migrations; the app role runs normal queries. The app
 role gets DML on tables and sequences created by the owner through default privileges, but it
-cannot change the schema. Neither role can connect to another tenant database.
+cannot change the schema. Neither role can connect to another tenant database unless its owner
+grants read access (see [Ownership rules](#ownership-rules)).
 
 Run migrations in the service image's startup path, before the application starts. the executor
 recreates a service with `docker compose up -d --no-deps <service>`, so a separate `depends_on`

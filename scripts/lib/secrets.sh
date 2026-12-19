@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# Read only requested password keys from Compose's server-side .env. Never source it as shell.
+# Read only requested password keys from a local Compose .env (docker/.env, development only). Never source it as shell.
 # Passwords are 32 random bytes encoded as lowercase hex, avoiding Compose/shell quoting rules.
 password_file_mode() {
   local mode

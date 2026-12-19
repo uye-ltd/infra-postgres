@@ -9,7 +9,8 @@
 # travel as an image layer. Edit postgresql.conf, push, and the executor rolls it out.
 #
 # The registry is spelled out so the base image never depends on a client's short-name resolution.
-FROM docker.io/pgvector/pgvector:pg18
+# Dependabot moves the digest (tag kept for readability; major bumps are manual).
+FROM docker.io/pgvector/pgvector:pg18@sha256:63e9cea029fb69c2afb405eadc3e39e40d0619028d7745d203c04fd3352d3f2d
 
 LABEL org.opencontainers.image.source="https://github.com/uye-ltd/infra-postgres" \
       org.opencontainers.image.title="uye-postgres" \

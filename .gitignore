@@ -1,4 +1,4 @@
-# Local environment — holds server-only database passwords.
+# Local development environment — holds local database passwords.
 .env
 docker/.env
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Rotate the live cluster password and the server-side Compose secret source together.
+# Local Compose stack only: rotate the cluster password and docker/.env together. Production
+# secrets are managed by Ansible.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -33,6 +34,10 @@ change_role() {
     -e NEW_PASSWORD postgres psql -X -v ON_ERROR_STOP=1 -v "role=$superuser" \
     -U "$superuser" -d postgres <<'SQL'
 \getenv new_password NEW_PASSWORD
+-- Keep the password out of the server log (failed or slow statements are logged with their text).
+SET log_min_duration_statement = -1;
+SET log_min_error_statement = panic;
+SET log_statement = 'none';
 ALTER ROLE :"role" PASSWORD :'new_password';
 SQL
 }

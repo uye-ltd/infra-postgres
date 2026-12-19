@@ -51,7 +51,7 @@ tenants:
 apply-tenants:
 	POSTGRES_COMPOSE_DIR=$(CURDIR) ./scripts/apply-tenants.sh
 
-# Create a non-secret descriptor locally; seed server passwords before merging its PR.
+# Create a non-secret descriptor; production passwords are seeded by Ansible after it is merged.
 new-tenant:
 	@test -n "$(APP)" || { echo "Usage: make new-tenant APP=<app-name> [EXTENSIONS=\"vector\"]"; exit 1; }
 	./scripts/new-tenant.sh "$(APP)" $(EXTENSIONS)

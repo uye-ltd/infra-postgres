@@ -134,7 +134,7 @@ jobs:
 
       - name: Sign image
         # Signed by digest, not tag: a tag can be moved, a digest cannot. The executor verifies
-        # against this workflow's OIDC identity, so POSTGRES_CERT_IDENTITY ends in ci.yml.
+        # against this workflow's OIDC identity.
         run: |
           cosign sign --yes --new-bundle-format=false --use-signing-config=false \
             "ghcr.io/uye-ltd/${{ matrix.image }}@${{ steps.build.outputs.digest }}"
