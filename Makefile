@@ -1,4 +1,4 @@
-.PHONY: up down build logs status psql tenants backup backups restore apply-tenants rotate-superuser new-tenant seed-tenant
+.PHONY: up up-pooler down build logs status psql tenants backup backups restore apply-tenants rotate-superuser new-tenant seed-tenant
 
 COMPOSE = docker compose -f docker/docker-compose.yml
 POSTGRES_USER ?= postgres
@@ -6,13 +6,18 @@ POSTGRES_USER ?= postgres
 up:
 	$(COMPOSE) up -d
 
+up-pooler:
+	@auth="$$(./scripts/pgbouncer-auth.sh && printf _)" && \
+	  PGBOUNCER_AUTH="$${auth%_}" $(COMPOSE) up -d --wait --force-recreate --no-deps pgbouncer
+
+
 down:
-	$(COMPOSE) down
+	$(COMPOSE) --profile pooling down
 
 # Local first-run only. On the server the signed GHCR images are pulled instead — a local build
 # would be unsigned yet carry the same tag, defeating the executor's signature check.
 build:
-	$(COMPOSE) build --pull
+	$(COMPOSE) --profile pooling build --pull
 
 logs:
 	$(COMPOSE) logs -f postgres

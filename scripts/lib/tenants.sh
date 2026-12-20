@@ -26,7 +26,7 @@ tenant_validate_name() {
     return 1
   fi
   case "${app//-/_}" in
-    postgres|template0|template1)
+    postgres|template0|template1|pgbouncer)
       echo "invalid tenant name '$app': reserved database name" >&2
       return 1 ;;
   esac

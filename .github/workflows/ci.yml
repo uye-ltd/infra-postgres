@@ -74,7 +74,7 @@ jobs:
       - name: Check scripts with shellcheck
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
-          shellcheck -x scripts/*.sh scripts/lib/*.sh tests/*.sh docker/*/entrypoint.sh docker/pg-backup/*.sh
+          shellcheck -x scripts/*.sh scripts/lib/*.sh tests/*.sh docker/*/entrypoint.sh docker/pg-backup/*.sh docker/pgbouncer/check-tenants.sh
 
   compose-secret:
     runs-on: ubuntu-latest
@@ -82,7 +82,12 @@ jobs:
       contents: read
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-      - run: tests/compose-secret.sh
+      - name: Test Compose secrets and runtime drivers
+        run: |
+          python3 -m venv "$RUNNER_TEMP/pgbouncer-drivers"
+          driver_python="$RUNNER_TEMP/pgbouncer-drivers/bin/python"
+          "$driver_python" -m pip install 'SQLAlchemy[asyncio]==2.1.4' 'asyncpg==0.32.0' 'psycopg[binary]==3.3.6'
+          PGBOUNCER_TEST_PYTHON="$driver_python" tests/compose-secret.sh
 
   build:
     name: Build, push, and sign ${{ matrix.image }}
@@ -102,6 +107,8 @@ jobs:
             context: docker/postgres
           - image: pg-backup
             context: docker/pg-backup
+          - image: pgbouncer
+            context: docker/pgbouncer
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
