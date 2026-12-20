@@ -49,8 +49,9 @@ a service repo.
 
 ## Connect and migrate
 
-Join the shared `postgres-net` network and connect to `postgres:5432/billing`. The host port is
-bound to `127.0.0.1` only. The owner runs migrations; the app role runs normal queries. The app
+Join the shared `postgres-net` network. For pooled runtime queries use `pgbouncer:6432/billing` with
+`billing_app`. Use `postgres:5432/billing` with `billing_owner` for migrations and owner tooling.
+The Postgres host port is bound to `127.0.0.1`. PgBouncer has no published host port. The app
 role gets DML on tables and sequences created by the owner through default privileges, but it
 cannot change the schema. Neither role can connect to another tenant database unless its owner
 grants read access (see [Ownership rules](#ownership-rules)).
@@ -64,6 +65,28 @@ For a service using Compose, keep the owner and app passwords in distinct secret
 process can receive only the app secret when migrations run under another identity. A service
 that needs both at startup may read both files, run migrations as `billing_owner`, then launch its
 runtime process with the app password. Build its DSNs from the secret values at startup.
+
+## Deploy and operate PgBouncer
+
+PgBouncer uses transaction pooling. Keep session-level advisory locks, `LISTEN` and other
+session-scoped operations on direct connections. Prepared statements created through the
+driver protocol are supported. Each database and each role can occupy up to eight backend
+connections. The pooler accepts up to 100 clients and waits up to 15 seconds for a backend.
+
+- Run `make build && make up`, then `make apply-tenants && make up-pooler` for local development.
+  Rerun the last two targets after changing a local app password.
+- In production, first run Ansible's `playbooks/postgres.yml` with
+  `uye_deploy_postgres_pgbouncer_runtime_enabled: false`. Verify the accepted release contains
+  all three digests. Check pooled read/write transactions with the service images and their
+  deployed driver versions before switching.
+- Set `uye_deploy_postgres_pgbouncer_runtime_enabled: true` in inventory and run
+  `playbooks/uye-deploy.yml` for Uyepress, Lexikon and proxy-service. Verify a DB-backed request
+  for each application. If a check fails, set the flag back to `false` and rerun the playbook
+  to restore the three direct runtime DSNs. Use the existing signed service images both ways.
+- Rotate app passwords through the Ansible-managed tenant secret. The Postgres playbook
+  regenerates the pooler's file from the app keys, reapplies SQL, then reloads and tests the pooler.
+  Recreate affected clients with the updated password. A reload does not disconnect sessions
+  that already authenticated. Check `SHOW POOLS` on the local admin socket for queue growth.
 
 ## Privileges and extensions
 

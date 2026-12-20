@@ -4,9 +4,9 @@ Postgres 18 + pgvector in one cluster with a database per service. This reposito
 
 ## Release path
 
-CI validates SQL, tenant isolation, backup/restore and configuration before building `postgres` and `pg-backup` images. It pushes SHA tags with OCI revision labels, signs their digests, verifies both signatures and only then promotes both digests to `latest`. CI has no server deployment credential.
+CI validates SQL, tenant isolation, backup/restore and configuration before building `postgres`, `pg-backup` and `pgbouncer` images. It pushes SHA tags with OCI revision labels, signs their digests, verifies all signatures and only then promotes all digests to `latest`. CI has no server deployment credential.
 
-The Ansible-installed executor at `/usr/local/libexec/uye-deploy` handles the pair as one release. It checks protected `main`, fast-forward history, SHA and latest tag agreement, exact cosign identity, image revision labels and both digests before starting either service. It uses fixed root-owned Compose manifests, checks health and runs an unprivileged tenant provision job without Docker access. A failed tenant blocks acceptance and is retried by the timer. A failed post-update health check restores the previous signed digest.
+The Ansible-installed executor at `/usr/local/libexec/uye-deploy` handles the three images as one release. It checks protected `main`, fast-forward history, SHA and latest tag agreement, exact cosign identity, image revision labels and all digests before starting any service. It uses fixed root-owned Compose manifests, checks health and runs an unprivileged tenant provision job without Docker access. A failed tenant blocks acceptance and is retried by the timer. A failed post-update health check restores the previous signed digest.
 
 ## Server secrets and tenant snapshots
 
@@ -18,8 +18,8 @@ Changing the superuser password file alone does not rotate the live role. Tenant
 
 ## First server setup
 
-1. Protect `main`, require CI, merge the release through the user and wait for both public GHCR packages and signed promotion.
-2. Run `infra-ansible/playbooks/postgres.yml`. It verifies the release pair before creating the stable `postgres-net` and named volumes, deploys both services, applies tenant snapshots and requires a complete initial backup.
+1. Protect `main`, require CI, merge the release through the user and wait for all three public GHCR packages and signed promotion.
+2. Run `infra-ansible/playbooks/postgres.yml`. It verifies the release group before creating the stable `postgres-net` and named volumes, deploys all three services, applies tenant snapshots and requires a complete initial backup.
 3. Verify authenticated health, tenant isolation, backup marker and a restore on a test database before declaring production ready.
 
 Do not use the historical playbook that registered Postgres in the old deployer. Do not run `make build` on the server: it creates unsigned images.

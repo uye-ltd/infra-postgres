@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The watched tags must not move until both candidates have valid signatures.
+# The watched tags must not move until all candidates have valid signatures.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -17,10 +17,15 @@ set -euo pipefail
 printf 'cosign %s\n' "$*" >> "$CALLS"
 ref="${*: -1}"
 name="${ref##*/}"
-name="${name%%:*}"
+name="${name%%[:@]*}"
 [ ! -e "$STATE/fail_$name" ] || exit 1
-char=a
-[ "$name" != pg-backup ] || char=b
+case "$name" in
+  postgres) char=a ;;
+  pg-backup) char=b ;;
+  pgbouncer) char=c ;;
+  *) exit 1 ;;
+esac
+if [[ "$ref" == *@* && -e "$STATE/fail_digest_$name" ]]; then exit 1; fi
 digest="sha256:$(printf '%064d' 0 | tr 0 "$char")"
 [ ! -e "$STATE/invalid_$name" ] || digest=invalid
 jq -nc --arg digest "$digest" '[{critical:{image:{"docker-manifest-digest":$digest}}}]'
@@ -45,24 +50,29 @@ STUB
 chmod +x "$tmp/bin/cosign" "$tmp/bin/docker"
 
 run() { bash "$root/scripts/promote-images.sh" > "$tmp/output" 2>&1; }
-reset() { : > "$CALLS"; rm -f "$STATE"/*; }
+reset() { : > "$CALLS"; rm -f "${STATE:?}"/*; }
 count() { grep -c "^$1 " "$CALLS" || true; }
 
 reset
 run
-[ "$(count cosign)" -eq 2 ] && [ "$(count docker)" -eq 2 ]
-[ "$(head -n 2 "$CALLS" | grep -c '^cosign ')" -eq 2 ]
+[ "$(count cosign)" -eq 6 ] && [ "$(count docker)" -eq 3 ]
+[ "$(head -n 6 "$CALLS" | grep -c '^cosign ')" -eq 6 ]
 grep -q -- '--certificate-identity https://github.com/uye-ltd/infra-postgres/.github/workflows/ci.yml@refs/heads/main' "$CALLS"
 grep -q -- '--prefer-index=false' "$CALLS"
 
 reset
-touch "$STATE/fail_pg-backup"
+touch "$STATE/fail_pgbouncer"
 if run; then echo 'signature failure did not stop promotion' >&2; exit 1; fi
 [ "$(count docker)" -eq 0 ]
 
 reset
 touch "$STATE/invalid_postgres"
 if run; then echo 'malformed digest did not stop promotion' >&2; exit 1; fi
+[ "$(count docker)" -eq 0 ]
+
+reset
+touch "$STATE/fail_digest_pgbouncer"
+if run; then echo 'digest signature failure did not stop promotion' >&2; exit 1; fi
 [ "$(count docker)" -eq 0 ]
 
 reset

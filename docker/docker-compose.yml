@@ -1,10 +1,12 @@
 name: infra-postgres
 
-# The Ansible executor runs Compose with root-owned manifests. Services use no host bind mounts.
+# The Ansible executor uses its own root-owned production manifests.
 # Compose copies this environment-sourced secret into each service via the Docker API.
 secrets:
   superuser_password:
     environment: POSTGRES_PASSWORD
+  pgbouncer_auth:
+    environment: PGBOUNCER_AUTH
 
 services:
   postgres:
@@ -55,6 +57,26 @@ services:
     secrets:
       - source: superuser_password
         target: superuser_password
+        mode: 0400
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - postgres-net
+
+  pgbouncer:
+    profiles: [pooling]
+    stop_signal: SIGINT
+    image: ghcr.io/uye-ltd/pgbouncer:${PGBOUNCER_TAG:-latest}
+    pull_policy: never
+    build:
+      context: ./pgbouncer
+    restart: unless-stopped
+    secrets:
+      - source: pgbouncer_auth
+        target: /run/pgbouncer-auth/userlist.txt
+        uid: "999"
+        gid: "999"
         mode: 0400
     depends_on:
       postgres:

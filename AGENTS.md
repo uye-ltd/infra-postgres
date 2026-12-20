@@ -8,9 +8,9 @@ Never run `git commit` or `git push`. Give the user a ready-to-use commit messag
 
 Postgres 18 + pgvector, one cluster with one database per tenant. This repo owns tenant databases, owner/app roles, passwords, isolation, extensions and backups. Service schemas and migrations belong to service repositories. Keep `postgres/tenant.sql` and `docs/tenant-contract.md` aligned.
 
-CI validates SQL, isolation and backup/restore, builds `postgres` and `pg-backup` images with OCI revision labels, signs both digests and promotes both to `latest` only after checks pass. Protected `main` and public GHCR packages are required. CI never SSHes to the server.
+CI validates SQL, isolation and backup/restore, builds `postgres`, `pg-backup` and `pgbouncer` images with OCI revision labels, signs all three digests and promotes them to `latest` only after checks pass. Protected `main` and public GHCR packages are required. CI never SSHes to the server.
 
-Production deployment is owned by `infra-ansible/roles/uye_deploy`, which copies root-owned SQL/descriptors from the Ansible control machine. The executor verifies both images as one release, deploys fixed Compose services, checks health and invokes an unprivileged host `psql` job for tenant provisioning. No Docker API, plugin descriptor, generic hook or server checkout is involved in tenant provision. A failure blocks release acceptance and is observable in executor status. A failed post-update health check restores the previous signed digest.
+Production deployment is owned by `infra-ansible/roles/uye_deploy`, which copies root-owned SQL/descriptors from the Ansible control machine. The executor verifies all three images as one release, deploys fixed Compose services, checks health and invokes an unprivileged host `psql` job for tenant provisioning. No Docker API, plugin descriptor, generic hook or server checkout is involved in tenant provision. The executor checks PgBouncer after the tenant job. A failure blocks release acceptance and is observable in executor status. A failed post-update health check restores the previous signed digest.
 
 `playbooks/postgres.yml` must be the Ansible executor path; never register Postgres with the old deployer.
 
@@ -44,6 +44,12 @@ Ownership rules, for every application:
 
 The template satisfies both with one database and an owner/app role pair per tenant. The two
 roles belong to the same application, so they count as one writer.
+
+## PgBouncer
+
+Runtime connections use `pgbouncer:6432` inside `postgres-net` after the Ansible rollout switch.
+Owner migrations, tenant provisioning, backup and restore use PostgreSQL directly. Ansible
+generates the PgBouncer SCRAM auth file from app-role keys only and mounts it read-only.
 
 ## Backup and restore
 
