@@ -66,6 +66,17 @@ process can receive only the app secret when migrations run under another identi
 that needs both at startup may read both files, run migrations as `billing_owner`, then launch its
 runtime process with the app password. Build its DSNs from the secret values at startup.
 
+### Exception: Keycloak
+
+Keycloak creates and migrates its schema itself, with the same credentials it uses at runtime,
+and holds session-level locks while it migrates. It therefore runs as `keycloak_owner` on
+`postgres:5432/keycloak`, not through PgBouncer. Its pool is 15 connections, below the tenant's
+`CONNECTION_LIMIT=20`; the rest covers the pooler's tenant check and owner tooling.
+
+`keycloak_app` exists because the template always creates both roles. Keycloak does not use it,
+and only the PgBouncer check logs in with it. The exception does not extend to other services:
+one that can run migrations separately uses its app role at runtime.
+
 ## Deploy and operate PgBouncer
 
 PgBouncer uses transaction pooling. Keep session-level advisory locks, `LISTEN` and other
