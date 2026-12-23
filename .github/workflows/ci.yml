@@ -89,9 +89,18 @@ jobs:
           "$driver_python" -m pip install 'SQLAlchemy[asyncio]==2.1.4' 'asyncpg==0.32.0' 'psycopg[binary]==3.3.6'
           PGBOUNCER_TEST_PYTHON="$driver_python" tests/compose-secret.sh
 
+  offsite:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+      - name: Test the offsite copy and its restore against a local S3 server
+        run: tests/offsite.sh
+
   build:
     name: Build, push, and sign ${{ matrix.image }}
-    needs: [validate, compose-secret]
+    needs: [validate, compose-secret, offsite]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
