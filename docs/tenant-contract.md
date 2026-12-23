@@ -120,7 +120,8 @@ Nightly local backups contain one custom-format dump per tenant and are kept for
 default. An operator can run `make backup`, list copies with `make backups`, and restore only this
 database with `make restore DB=billing AT=latest`. Stop the service first. Restore validates the
 dump, terminates connections to billing, and restores in one transaction. Other tenants stay
-untouched. Copies are local to the server; there is no off-site copy or PITR.
+untouched. There is no PITR. Copies are local to the server unless the optional
+[offsite copies](offsite-backup.md) are set up.
 
 To retire a tenant, remove its descriptor first. That stops management but does not erase data.
 After confirming retirement, an operator manually drops the database and its two roles, then
