@@ -1,6 +1,6 @@
 # infra-postgres
 
-Postgres 18 + pgvector in one cluster with a database per service. This repository owns tenant databases, roles, isolation, extensions and local backups. Service schemas and migrations stay in their service repositories; see [the tenant contract](docs/tenant-contract.md).
+Postgres 18 + pgvector in one cluster with a database per service. This repository owns tenant databases, roles, isolation, extensions and backups. Service schemas and migrations stay in their service repositories; see [the tenant contract](docs/tenant-contract.md).
 
 ## Release path
 
@@ -32,6 +32,8 @@ Create a descriptor locally with `make new-tenant APP=billing EXTENSIONS="vector
 
 `postgres-backup` runs at 03:00 UTC by default and retains local copies for 14 days. Each complete run has cluster globals and one custom-format dump per tenant. `.partial` files and a `complete` marker distinguish failed runs. The first Ansible deployment takes an immediate full backup. Local commands remain `make backup`, `make backups`, and `make restore DB=billing AT=latest`. Production restore is an operator action after backup and isolation checks.
 
+The container can also copy every complete run, encrypted, to an S3 storage. This is off until its settings exist. [Offsite copies](docs/offsite-backup.md) describes the settings, the storage, the key pair, the restore on a new server and what a copy does not contain.
+
 ## Local checks
 
 ```bash
@@ -40,8 +42,9 @@ tests/config.sh
 tests/apply-tenants.sh
 tests/tenant-isolation.sh
 tests/backup-restore.sh
+tests/offsite.sh
 tests/compose-secret.sh
 tests/promote-images.sh
 ```
 
-CI supplies the disposable pgvector cluster for SQL tests. `tests/compose-secret.sh` needs a local Docker daemon and validates Compose secrets, provision, backup and restore.
+CI supplies the disposable pgvector cluster for SQL tests. `tests/compose-secret.sh` needs a local Docker daemon and validates Compose secrets, provision, backup and restore. `tests/offsite.sh` needs Docker and `openssl` and takes about 90 seconds.

@@ -51,6 +51,13 @@ mkdir -p /etc/crontabs "${BACKUP_DIR:-/backups}"
 echo "${BACKUP_CRON} /backup.sh >> /proc/1/fd/1 2>> /proc/1/fd/2" > /etc/crontabs/root
 chmod 0600 /etc/crontabs/root
 
+# Optional offsite copies. Unlike the checks above, a wrong setting must not stop the container: the
+# local backups go on, and offsite.sh reports the error now and every hour.
+/offsite.sh configure || log 'ERROR: offsite settings were not read'
+if [ -e /etc/offsite.env ]; then
+  echo "30 * * * * /offsite.sh >> /proc/1/fd/1 2>> /proc/1/fd/2" >> /etc/crontabs/root
+fi
+
 if [ "$#" -gt 0 ]; then
   exec "$@"
 fi
@@ -61,6 +68,12 @@ log "retention: ${RETENTION_DAYS} days"
 if [ "$BACKUP_ON_START" = "1" ]; then
   log "BACKUP_ON_START=1 — taking an immediate backup"
   /backup.sh || { log 'ERROR: startup backup failed'; exit 1; }
+fi
+
+if [ -e /etc/offsite.env ]; then
+  log 'offsite copies: hourly, metrics on port 9188'
+  # Catch up at once. The subshell stays to reap both: crond reaps only its own jobs.
+  { nc -lk -p 9188 -e /offsite.sh metrics & /offsite.sh || true; wait; } &
 fi
 
 # -f foreground, -d 8 log level 8 to stderr.

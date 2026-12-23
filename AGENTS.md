@@ -61,8 +61,17 @@ after every dump succeeds. One tenant dump failure does not stop other tenants.
 
 `/restore.sh <db> [<timestamp>|latest]` validates inputs and the dump before terminating that
 database's connections. It uses `pg_restore --clean --if-exists --single-transaction`; do not
-replace this with `DROP DATABASE` and `--create`, which can race tenant provisioning. Backups
-live on local disk only; there is no PITR or off-site copy.
+replace this with `DROP DATABASE` and `--create`, which can race tenant provisioning. There is no
+PITR.
+
+`offsite.sh` copies complete runs to an S3 storage, encrypted with `age`. It is off without
+`OFFSITE_*` settings; `docs/offsite-backup.md` is its contract. Rules:
+
+- Without settings the container must behave as if `offsite.sh` did not exist.
+- Nothing in it may stop or delay a local backup: wrong settings are reported, not fatal, and
+  `backup.sh` does not call it. It keeps its state outside the run directories, whose mtime drives pruning.
+- It needs no permission but `s3:PutObject`. The private key must never reach the server or CI.
+- Secrets stay out of argv, inspect output and logs. Plain HTTP is refused, also in tests.
 
 ## Checks and local commands
 
@@ -73,6 +82,7 @@ tests/config.sh                                  # secret parser failure paths
 tests/apply-tenants.sh                           # twice for idempotence
 tests/tenant-isolation.sh                        # owner/app grants and isolation
 tests/backup-restore.sh                          # cron PATH and single-db round-trip
+tests/offsite.sh                                 # offsite copy and restore with a local S3 server
 tests/compose-secret.sh                          # local Compose secret, tenant and backup integration
 tests/promote-images.sh                         # signed candidates before latest promotion
 ```
