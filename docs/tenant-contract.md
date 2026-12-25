@@ -22,6 +22,14 @@ GRANT USAGE ON SCHEMA public TO reports_app;
 GRANT SELECT ON invoices TO reports_app;
 ```
 
+The `uyecast` tenant reads the schema `published` of `uyecat` as `uyecast_app`, through
+`pgbouncer:6432/uyecat`. uyecat's own migration, run as `uyecat_owner`, grants `CONNECT` on the
+database, `USAGE` on the schema and `SELECT` on its views; this repository grants nothing. The
+`uyecast` tenant must be provisioned first: without the role the migration grants nothing and still
+succeeds, and its grants then have to be applied again (`docs/published.md` in uyecat). The reader
+shares the `uyecat` database's backend and connection limits with `uyecat_app`. uyecat's functions
+need PostgreSQL 17 or later.
+
 Never grant another application's role write or DDL privileges. To change another application's
 data, call that application instead of writing to its tables.
 
@@ -91,7 +99,8 @@ connections. The pooler accepts up to 100 clients and waits up to 15 seconds for
   all three digests. Check pooled read/write transactions with the service images and their
   deployed driver versions before switching.
 - Set `uye_deploy_postgres_pgbouncer_runtime_enabled: true` in inventory and run
-  `playbooks/uye-deploy.yml` for Uyepress, uyeradio, Lexikon, proxy-service and uye-gate. Verify a
+  `playbooks/uye-deploy.yml` for Uyepress, uyeradio, uyecast, Lexikon, proxy-service and uye-gate.
+  Verify a
   DB-backed request for each application. If a check fails, set the flag back to `false` and rerun the
   playbook to restore the direct runtime DSNs. Use the existing signed service images both ways.
 - Rotate app passwords through the Ansible-managed tenant secret. The Postgres playbook
@@ -111,7 +120,10 @@ privileges do not grant schema usage. To hide one owner-created table, revoke it
 a migration. The tenant job does not restore grants on existing tables.
 
 Request an extension or a new connection limit by editing the tenant `.conf`. Extensions are
-created only if missing; removing an extension from the file does not drop it. The cluster's
+created only if missing; removing an extension from the file does not drop it. `uyecast` declares
+`btree_gist` although it is trusted: its migration's `CREATE EXTENSION IF NOT EXISTS` then does
+nothing, and the extension belongs to the superuser, so a migration run as `uyecast_owner` cannot
+drop it. The cluster's
 `max_connections` is 100, so keep service pool sizes below their database limit.
 
 ## Backup, restore and retirement
