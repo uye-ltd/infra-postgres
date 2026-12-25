@@ -131,4 +131,4 @@ These secrets are only on the server, in `/etc/uye-deploy/secrets/`. Keep copies
 
 Everything else there is generated again by Ansible or comes from the Keychain and the `.env` file of the control machine (Turnstile, Google, Brevo, Cloudflare); the DeepL key of Lexikon has to be given again.
 
-Data outside Postgres is not copied at all: the `uyepress_data` volume, MongoDB, RabbitMQ, FileBrowser, Navidrome, Plex, SHM and `/data`.
+Data outside Postgres is not copied at all: the `uyepress_data` and `uyeradio_data` volumes, MongoDB, RabbitMQ, FileBrowser, Navidrome, Plex, SHM and `/data`.

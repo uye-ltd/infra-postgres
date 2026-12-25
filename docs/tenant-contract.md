@@ -91,9 +91,9 @@ connections. The pooler accepts up to 100 clients and waits up to 15 seconds for
   all three digests. Check pooled read/write transactions with the service images and their
   deployed driver versions before switching.
 - Set `uye_deploy_postgres_pgbouncer_runtime_enabled: true` in inventory and run
-  `playbooks/uye-deploy.yml` for Uyepress, Lexikon, proxy-service and uye-gate. Verify a DB-backed
-  request for each application. If a check fails, set the flag back to `false` and rerun the playbook
-  to restore the direct runtime DSNs. Use the existing signed service images both ways.
+  `playbooks/uye-deploy.yml` for Uyepress, uyeradio, Lexikon, proxy-service and uye-gate. Verify a
+  DB-backed request for each application. If a check fails, set the flag back to `false` and rerun the
+  playbook to restore the direct runtime DSNs. Use the existing signed service images both ways.
 - Rotate app passwords through the Ansible-managed tenant secret. The Postgres playbook
   regenerates the pooler's file from the app keys, reapplies SQL, then reloads and tests the pooler.
   Recreate affected clients with the updated password. A reload does not disconnect sessions
